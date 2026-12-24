@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { get, post } from '@/api/http'
+import { clearAllEmbedSessions } from '@/utils/embedSession'
 
 export interface BossUser {
   id: number
@@ -51,6 +52,7 @@ export const useAuthStore = defineStore('auth', {
       this.user = null
       localStorage.removeItem('boss_token')
       localStorage.removeItem('boss_user')
+      clearAllEmbedSessions()
     },
   },
 })

@@ -1,5 +1,6 @@
 import axios, { type AxiosRequestConfig } from 'axios'
 import { ElMessage } from 'element-plus'
+import { clearAllEmbedSessions } from '@/utils/embedSession'
 
 const instance = axios.create({
   baseURL: '/boss/admin-api',
@@ -45,6 +46,7 @@ let redirecting = false
 function handleUnauthorized() {
   localStorage.removeItem('boss_token')
   localStorage.removeItem('boss_user')
+  clearAllEmbedSessions()
   if (!redirecting && !location.hash.includes('/login')) {
     redirecting = true
     ElMessage.error('登录已失效，请重新登录')

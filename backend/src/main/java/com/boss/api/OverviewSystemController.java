@@ -2,6 +2,7 @@ package com.boss.api;
 
 import com.boss.common.ApiResponse;
 import com.boss.service.BoardService;
+import com.boss.service.EmbedSessionService;
 import com.boss.service.SyncService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -20,6 +21,7 @@ public class OverviewSystemController {
 
     private final BoardService boardService;
     private final SyncService syncService;
+    private final EmbedSessionService embedSessionService;
 
     @GetMapping("/overview")
     public Map<String, Object> overview() {
@@ -39,6 +41,11 @@ public class OverviewSystemController {
     @GetMapping("/systems/{code}/board")
     public Map<String, Object> board(@PathVariable String code) {
         return ApiResponse.ok(boardService.board(code));
+    }
+
+    @GetMapping("/systems/{code}/embed-session")
+    public Map<String, Object> embedSession(@PathVariable String code) {
+        return ApiResponse.ok(embedSessionService.session(code));
     }
 
     @PostMapping("/systems/{code}/refresh")

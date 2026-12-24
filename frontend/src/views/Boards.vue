@@ -1,571 +1,556 @@
 <template>
-  <div class="page">
-    <div class="page-head">
+  <div class="boards-page">
+    <div class="boards-head">
       <div>
-        <h2 class="page-head__title">系统看板</h2>
-        <p class="page-head__desc">销售、技术、工程三系统标准化经营看板，数据由各系统实时同步</p>
+        <div class="boards-head__title-row">
+          <h2>系统看板</h2>
+          <span class="live-badge"><i />实时</span>
+        </div>
+        <p class="boards-head__desc">直接查看销售、技术、工程线上看板，点击任意数据即可查看明细</p>
       </div>
-      <div class="flex items-center gap-8">
-        <el-button v-if="current" :loading="refreshing" type="primary" :icon="Refresh" @click="refreshSystem">
-          同步{{ current.systemName || systemName(active) }}
+      <div class="boards-head__actions">
+        <el-button :icon="Refresh" :loading="loading" @click="loadEmbed()">刷新看板</el-button>
+        <el-button :icon="isFullscreen ? Close : FullScreen" @click="toggleFullscreen">
+          {{ isFullscreen ? '退出全屏' : '全屏' }}
         </el-button>
       </div>
     </div>
 
-    <div class="board-tabs">
-      <div
-        v-for="s in enabledSystems"
-        :key="s.systemCode"
-        class="board-tab"
-        :class="{ 'board-tab--active': active === s.systemCode }"
-        :style="{ '--tab-color': s.color || systemColor(s.systemCode) }"
-        @click="selectSystem(s.systemCode)"
+    <div class="system-switch">
+      <button
+        v-for="s in SYSTEMS"
+        :key="s.code"
+        type="button"
+        class="system-tab"
+        :class="{ 'is-active': active === s.code }"
+        :style="{ '--c': s.color }"
+        @click="selectSystem(s.code)"
       >
-        <span class="board-tab__dot" />
-        <span>{{ s.systemName || systemName(s.systemCode) }}</span>
-        <el-tag size="small" :type="sysHealthType(s)" effect="plain">{{ sysHealthText(s) }}</el-tag>
-      </div>
-      <div v-if="reservedSystems.length" class="board-reserved">
-        预留扩展：<span v-for="s in reservedSystems" :key="s.systemCode">{{ s.shortName || s.systemName }} </span>
-      </div>
+        <span class="system-tab__icon">
+          <el-icon :size="17"><component :is="s.icon" /></el-icon>
+        </span>
+        <span class="system-tab__text">
+          <span class="system-tab__name">{{ s.name }}</span>
+          <span class="system-tab__sub">{{ s.subtitle }}</span>
+        </span>
+        <span v-if="active === s.code" class="system-tab__current">当前</span>
+      </button>
     </div>
 
-    <div v-loading="loading" class="board-body">
-      <template v-if="board">
-        <div class="board-meta card">
-          <div class="board-meta__left">
-            <div class="board-meta__name" :style="{ color: systemColor(active) }">
-              {{ board.meta?.systemName || systemName(active) }}
-            </div>
-            <div class="muted">
-              看板更新：{{ fmtTime(board.meta?.boardUpdatedAt) }} · 最近同步：{{ fmtTime(board.meta?.lastSyncAt) }}
-              <span v-if="board.meta?.lastSyncResult"> · {{ board.meta.lastSyncResult }}</span>
-              <span v-if="board.meta?.lastSyncMessage">（{{ board.meta.lastSyncMessage }}）</span>
-            </div>
-          </div>
-          <div class="flex items-center gap-8">
-            <el-tag :type="board.meta?.health?.status === 'UP' || board.meta?.health === 'UP' ? 'success' : 'info'" effect="light">
-              {{ healthLabel(board.meta?.health) }}
-            </el-tag>
-            <el-tag v-if="board.counts" type="info" effect="plain">
-              数据量：{{ Object.entries(board.counts || {}).map(([k, v]) => `${k} ${v}`).join(' · ') || '—' }}
-            </el-tag>
-          </div>
+    <div ref="frameCardRef" class="frame-card">
+      <div class="frame-card__bar" :style="{ background: activeMeta.color }" />
+      <div class="frame-card__head">
+        <div class="frame-card__title">
+          <span class="frame-dot" :style="{ background: activeMeta.color }" />
+          <span>{{ activeMeta.name }} · {{ activeMeta.boardName }}</span>
+          <span v-if="viewerName" class="frame-card__viewer">{{ viewerName }} · 只读</span>
         </div>
-
-        <div v-if="(board.kpis || []).length" class="kpi-grid">
-          <div v-for="kpi in board.kpis" :key="kpi.key" class="kpi-card" :class="{ 'kpi-card--alert': kpi.severity === 'HIGH' }">
-            <div class="kpi-card__label">{{ kpi.label }}</div>
-            <div class="kpi-card__value">
-              <template v-if="kpi.hasData === false || kpi.value === null || kpi.value === undefined">
-                <span class="kpi-empty">暂无数据</span>
-              </template>
-              <template v-else>
-                {{ kpi.display || fmtAmount(kpi.value) }}
-                <span v-if="!kpi.display && kpi.unit" class="kpi-card__unit">{{ kpi.unit }}</span>
-              </template>
-            </div>
-            <div class="muted kpi-card__sub">{{ kpi.sub || kpi.description || kpi.key }}</div>
-          </div>
+        <div class="frame-card__meta"><i class="sync-dot" />数据实时同步</div>
+      </div>
+      <div class="frame-wrap">
+        <iframe
+          v-if="frameReady"
+          :key="frameKey"
+          ref="iframeRef"
+          class="board-frame"
+          :src="activeMeta.path"
+          :title="activeMeta.boardName"
+          allow="clipboard-read; clipboard-write; fullscreen"
+          @load="onFrameLoad"
+        />
+        <div v-if="loading || frameLoading" class="frame-state">
+          <el-icon class="is-loading frame-state__icon" :size="28"><Loading /></el-icon>
+          <div class="frame-state__title">正在载入{{ activeMeta.boardName }}</div>
+          <div class="frame-state__desc">正在连接线上系统获取最新数据…</div>
         </div>
-
-        <div v-if="(board.risks || []).length" class="card risk-card">
-          <div class="card__title">
-            <span>风险提示 <el-tag size="small" type="danger" round>{{ board.risks.length }}</el-tag></span>
-          </div>
-          <div v-for="(r, i) in board.risks" :key="i" class="risk-row">
-            <span class="risk-dot" :style="{ background: severityColor(r.level) }" />
-            <div class="risk-main">
-              <div class="risk-title">
-                {{ r.title }}
-                <el-tag size="small" :type="r.level === 'HIGH' ? 'danger' : r.level === 'MEDIUM' ? 'warning' : 'info'">
-                  {{ severityLabel(r.level) }}
-                </el-tag>
-                <span v-if="r.amount" class="muted">金额：{{ fmtAmount(r.amount) }}</span>
-              </div>
-              <div class="muted">{{ r.detail }}</div>
-              <div class="muted">
-                <span v-if="r.owner">负责人：{{ r.owner }}</span>
-                <span v-if="r.since"> · {{ fmtTime(r.since) }}</span>
-                <span v-if="r.sourceUrl"> · <a :href="r.sourceUrl" target="_blank" class="src-link">查看来源</a></span>
-              </div>
-            </div>
-          </div>
+        <div v-else-if="error" class="frame-state frame-state--error">
+          <el-icon class="frame-state__icon" :size="32"><WarningFilled /></el-icon>
+          <div class="frame-state__title">看板暂时无法打开</div>
+          <div class="frame-state__desc">{{ error }}</div>
+          <el-button type="primary" :icon="Refresh" @click="loadEmbed()">重新加载</el-button>
         </div>
-
-        <div class="sections-grid">
-          <div
-            v-for="sec in board.sections || []"
-            :key="sec.key"
-            class="card section-card"
-            :class="{ 'section-card--wide': sec.type === 'table' }"
-          >
-            <div class="card__title"><span>{{ sec.title }}</span></div>
-
-            <!-- cards -->
-            <template v-if="sec.type === 'cards'">
-              <div class="sec-cards">
-                <div
-                  v-for="(item, i) in sec.data?.items || []"
-                  :key="i"
-                  class="sec-card"
-                  :style="{ '--c': item.color || systemColor(active) }"
-                >
-                  <div class="sec-card__value">{{ item.value ?? '—' }}</div>
-                  <div class="sec-card__label">{{ item.label }}</div>
-                  <div v-if="item.sub" class="sec-card__sub">{{ item.sub }}</div>
-                </div>
-              </div>
-            </template>
-
-            <!-- bar-chart -->
-            <template v-else-if="sec.type === 'bar-chart'">
-              <div v-if="!(sec.data?.labels || []).length" class="empty-box">暂无数据</div>
-              <div v-else class="bar-list">
-                <div v-for="(label, i) in sec.data.labels" :key="i" class="bar-row">
-                  <div class="bar-row__label" :title="label">{{ label }}</div>
-                  <div class="bar-row__track">
-                    <div
-                      class="bar-row__fill"
-                      :style="{ width: barWidth(sec.data.values?.[i], sec.data.values), background: systemColor(active) }"
-                    />
-                  </div>
-                  <div class="bar-row__value">{{ sec.data.values?.[i] ?? 0 }}{{ sec.data.unit || '' }}</div>
-                </div>
-              </div>
-            </template>
-
-            <!-- table -->
-            <template v-else-if="sec.type === 'table'">
-              <el-table :data="sec.data?.rows || []" size="small" border max-height="420" style="width: 100%">
-                <el-table-column
-                  v-for="col in sec.data?.columns || []"
-                  :key="col.key"
-                  :prop="col.key"
-                  :label="col.label"
-                  min-width="110"
-                  show-overflow-tooltip
-                >
-                  <template #default="{ row }">
-                    <span>{{ cellText(row[col.key]) }}</span>
-                  </template>
-                </el-table-column>
-                <template #empty><el-empty description="暂无数据" :image-size="50" /></template>
-              </el-table>
-            </template>
-
-            <!-- list -->
-            <template v-else-if="sec.type === 'list'">
-              <div v-if="!(sec.data?.items || []).length" class="empty-box">暂无数据</div>
-              <div v-for="(item, i) in sec.data?.items || []" :key="i" class="list-row">
-                <span class="list-dot" :style="{ background: severityColor(item.level) }" />
-                <div class="list-main">
-                  <div class="list-title">{{ item.title }}</div>
-                  <div v-if="item.sub" class="muted">{{ item.sub }}</div>
-                </div>
-                <div class="list-right">
-                  <span v-if="item.extra" class="list-extra">{{ item.extra }}</span>
-                  <span class="muted">{{ fmtTime(item.time) }}</span>
-                </div>
-              </div>
-            </template>
-
-            <!-- 未知类型兜底 -->
-            <template v-else>
-              <div class="empty-box">该模块暂不支持展示</div>
-            </template>
-          </div>
-        </div>
-      </template>
-      <el-empty v-else-if="!loading" description="暂无看板数据" />
+      </div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { Refresh } from '@element-plus/icons-vue'
-import { get, post } from '@/api/http'
-import { fmtAmount, fmtTime, systemColor, systemName, severityColor, severityLabel } from '@/utils/format'
+import {
+  Close,
+  DataAnalysis,
+  FullScreen,
+  Loading,
+  Monitor,
+  OfficeBuilding,
+  Refresh,
+  WarningFilled,
+} from '@element-plus/icons-vue'
+import { get } from '@/api/http'
+import { applyEmbedSession } from '@/utils/embedSession'
+
+const SYSTEMS = [
+  {
+    code: 'CRM',
+    name: '销售 CRM',
+    subtitle: '销售看板',
+    boardName: '销售看板',
+    icon: DataAnalysis,
+    color: '#3b82f6',
+    path: '/overview?embed=1',
+  },
+  {
+    code: 'TECH',
+    name: '技术支持',
+    subtitle: '技术看板',
+    boardName: '技术看板',
+    icon: Monitor,
+    color: '#7c5cfc',
+    path: '/tech/overview?embed=1',
+  },
+  {
+    code: 'EPC',
+    name: '工程管理',
+    subtitle: '工程看板',
+    boardName: '工程看板',
+    icon: OfficeBuilding,
+    color: '#0ea472',
+    path: '/eng/dashboard/board?embed=1',
+  },
+]
 
 const route = useRoute()
 const router = useRouter()
-const systems = ref<any[]>([])
 const active = ref('CRM')
-const board = ref<any>(null)
 const loading = ref(false)
-const refreshing = ref(false)
+const frameLoading = ref(false)
+const frameReady = ref(false)
+const frameKey = ref(0)
+const error = ref('')
+const viewerName = ref('')
+const frameCardRef = ref<HTMLElement>()
+const iframeRef = ref<HTMLIFrameElement>()
+const isFullscreen = ref(false)
 
-const enabledSystems = computed(() =>
-  systems.value.filter((s) => s.enabled !== 0 && s.enabled !== false && ['CRM', 'TECH', 'EPC'].includes(String(s.systemCode).toUpperCase())),
-)
-const reservedSystems = computed(() =>
-  systems.value.filter((s) => !['CRM', 'TECH', 'EPC'].includes(String(s.systemCode).toUpperCase())),
-)
-const current = computed(() => enabledSystems.value.find((s) => s.systemCode === active.value))
+let requestSeq = 0
+let retryCount = 0
 
-async function loadSystems() {
-  try {
-    const res = await get<any>('/settings/systems')
-    systems.value = res?.items || []
-  } catch (e: any) {
-    ElMessage.error(e?.message || '加载系统列表失败')
-  }
-}
+const activeMeta = computed(() => SYSTEMS.find((s) => s.code === active.value) || SYSTEMS[0])
 
-async function loadBoard() {
-  if (!active.value) return
-  loading.value = true
-  try {
-    board.value = await get(`/systems/${active.value}/board`)
-  } catch (e: any) {
-    board.value = null
-    ElMessage.error(e?.message || '加载看板失败')
-  } finally {
-    loading.value = false
-  }
+function asCode(v: any) {
+  const code = String(v || '').toUpperCase()
+  return SYSTEMS.some((s) => s.code === code) ? code : 'CRM'
 }
 
 function selectSystem(code: string) {
+  if (code === active.value) return
   active.value = code
+  retryCount = 0
+  viewerName.value = ''
   router.replace({ path: '/boards', query: { system: code } })
+  loadEmbed()
 }
 
-async function refreshSystem() {
-  refreshing.value = true
+async function loadEmbed() {
+  const seq = ++requestSeq
+  const code = active.value
+  error.value = ''
+  loading.value = true
+  frameLoading.value = true
+  frameReady.value = false
   try {
-    await post(`/systems/${active.value}/refresh`)
-    ElMessage.success('已触发同步')
-    await loadBoard()
+    const session = await get<any>(`/systems/${code}/embed-session`)
+    if (seq !== requestSeq || active.value !== code) return
+    applyEmbedSession(session)
+    viewerName.value = session.nickname || session.username || ''
+    frameKey.value += 1
+    frameReady.value = true
   } catch (e: any) {
-    ElMessage.error(e?.message || '同步失败')
+    if (seq !== requestSeq) return
+    frameReady.value = false
+    frameLoading.value = false
+    error.value = e?.message || '加载失败，请稍后重试'
   } finally {
-    refreshing.value = false
+    if (seq === requestSeq) loading.value = false
   }
 }
 
-function healthLabel(h: any) {
-  const s = typeof h === 'string' ? h : h?.status
-  if (!s) return '未检测'
-  return ['UP', 'OK', 'HEALTHY'].includes(String(s).toUpperCase()) ? '运行正常' : String(s)
-}
-function sysHealthText(s: any) {
-  const h = s.healthStatus || s.health
-  if (!h) return '未知'
-  return ['UP', 'OK', 'HEALTHY'].includes(String(h).toUpperCase()) ? '正常' : String(h)
-}
-function sysHealthType(s: any) {
-  const h = s.healthStatus || s.health
-  return ['UP', 'OK', 'HEALTHY'].includes(String(h || '').toUpperCase()) ? 'success' : 'info'
+function retryEmbed() {
+  if (retryCount >= 2) {
+    frameReady.value = false
+    frameLoading.value = false
+    error.value = '线上系统登录状态已失效，请点击重新加载'
+    return
+  }
+  retryCount += 1
+  loadEmbed()
 }
 
-function barWidth(v: any, values: any[] = []) {
-  const nums = (values || []).map((x) => Number(x) || 0)
-  const max = Math.max(1, ...nums)
-  return Math.max(2, Math.round(((Number(v) || 0) / max) * 100)) + '%'
+function onFrameLoad() {
+  frameLoading.value = false
+  try {
+    const path = iframeRef.value?.contentWindow?.location.pathname || ''
+    if (/(^|\/)login\/?$/.test(path)) {
+      retryEmbed()
+      return
+    }
+  } catch {
+    // 跨域时忽略（当前部署同源，正常不会走到）
+  }
+  retryCount = 0
 }
 
-function cellText(v: any) {
-  if (v === null || v === undefined) return '—'
-  if (typeof v === 'object') return JSON.stringify(v)
-  return String(v)
+function onWindowMessage(e: MessageEvent) {
+  if (e.origin !== window.location.origin) return
+  if (e.data?.type === 'epc-auth-expired' && active.value === 'EPC') {
+    retryEmbed()
+  }
 }
 
-watch(active, () => {
-  board.value = null
-  loadBoard()
+function onFullscreenChange() {
+  isFullscreen.value = document.fullscreenElement === frameCardRef.value
+}
+
+async function toggleFullscreen() {
+  try {
+    if (document.fullscreenElement) {
+      await document.exitFullscreen()
+    } else if (frameCardRef.value?.requestFullscreen) {
+      await frameCardRef.value.requestFullscreen()
+    }
+  } catch {
+    ElMessage.error('切换全屏失败')
+  }
+}
+
+onMounted(() => {
+  active.value = asCode(route.query.system)
+  window.addEventListener('message', onWindowMessage)
+  document.addEventListener('fullscreenchange', onFullscreenChange)
+  loadEmbed()
 })
 
-onMounted(async () => {
-  await loadSystems()
-  const q = String(route.query.system || '').toUpperCase()
-  if (['CRM', 'TECH', 'EPC'].includes(q)) {
-    active.value = q
-  } else if (enabledSystems.value.length) {
-    active.value = enabledSystems.value[0].systemCode
-  }
-  await loadBoard()
+onBeforeUnmount(() => {
+  requestSeq += 1
+  window.removeEventListener('message', onWindowMessage)
+  document.removeEventListener('fullscreenchange', onFullscreenChange)
 })
 </script>
 
 <style scoped>
-.board-tabs {
+.boards-page {
+  height: calc(100vh - 64px);
+  padding: 20px 24px 22px;
   display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  margin-bottom: 14px;
+  flex-direction: column;
+  gap: 12px;
+  overflow: hidden;
+  box-sizing: border-box;
 }
-.board-tab {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 9px 16px;
-  background: #fff;
-  border-radius: 12px;
-  border: 1px solid var(--boss-border);
-  cursor: pointer;
-  font-weight: 600;
-  font-size: 14px;
-  color: #374151;
-  transition: all 0.15s;
-}
-.board-tab:hover {
-  border-color: var(--tab-color);
-}
-.board-tab--active {
-  border-color: var(--tab-color);
-  color: var(--tab-color);
-  box-shadow: 0 4px 14px color-mix(in srgb, var(--tab-color) 22%, transparent);
-  background: #fff;
-}
-.board-tab__dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--tab-color);
-}
-.board-reserved {
-  font-size: 12px;
-  color: #9ca3af;
-  margin-left: 6px;
-}
-.board-meta {
+.boards-head {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
-  margin-bottom: 14px;
-  padding: 12px 16px;
 }
-.board-meta__name {
-  font-size: 17px;
-  font-weight: 800;
-  margin-bottom: 3px;
-}
-.kpi-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
-  gap: 12px;
-  margin-bottom: 14px;
-}
-.kpi-card {
-  background: #fff;
-  border-radius: 12px;
-  padding: 14px 16px;
-  border: 1px solid var(--boss-border);
-  box-shadow: var(--boss-shadow);
-}
-.kpi-card--alert {
-  border-color: #fecaca;
-  background: #fffafa;
-}
-.kpi-card__label {
-  font-size: 12.5px;
-  color: var(--boss-muted);
-  margin-bottom: 6px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.kpi-card__value {
-  font-size: 24px;
-  font-weight: 800;
-  color: #111827;
-  line-height: 1.2;
-}
-.kpi-card__unit {
-  font-size: 12px;
-  color: var(--boss-muted);
-  font-weight: 500;
-}
-.kpi-empty {
-  font-size: 16px;
-  color: #9ca3af;
-  font-weight: 500;
-}
-.kpi-card__sub {
-  margin-top: 5px;
-  font-size: 11.5px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.risk-card {
-  margin-bottom: 14px;
-}
-.risk-row {
+.boards-head__title-row {
   display: flex;
+  align-items: center;
   gap: 10px;
-  padding: 9px 0;
-  border-bottom: 1px solid #f1f5f9;
 }
-.risk-row:last-child {
-  border-bottom: none;
+.boards-head h2 {
+  margin: 0;
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: -0.2px;
+  color: var(--boss-text);
 }
-.risk-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  margin-top: 6px;
-  flex: none;
+.boards-head__desc {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--boss-muted);
 }
-.risk-main {
-  flex: 1;
-  min-width: 0;
-}
-.risk-title {
-  font-size: 14px;
+.live-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #ecfdf3;
+  color: #027a48;
+  border: 1px solid #c6f6d5;
+  font-size: 11.5px;
   font-weight: 600;
-  margin-bottom: 3px;
+}
+.live-badge i,
+.sync-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #12b76a;
+  box-shadow: 0 0 0 3px rgba(18, 183, 106, 0.14);
+}
+.boards-head__actions {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
 }
-.src-link {
-  color: var(--boss-primary);
-  text-decoration: none;
-}
-.sections-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
-  gap: 14px;
-}
-.section-card--wide {
-  grid-column: 1 / -1;
-}
-.empty-box {
-  padding: 26px 0;
-  text-align: center;
-  color: #9ca3af;
-  font-size: 13px;
-}
-.sec-cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
-  gap: 10px;
-}
-.sec-card {
-  border-radius: 10px;
-  padding: 12px;
-  background: color-mix(in srgb, var(--c) 7%, #fff);
-  border: 1px solid color-mix(in srgb, var(--c) 18%, #fff);
-  border-left: 3px solid var(--c);
-}
-.sec-card__value {
-  font-size: 21px;
-  font-weight: 800;
-  color: #111827;
-  line-height: 1.2;
-}
-.sec-card__label {
-  font-size: 12.5px;
-  color: #4b5563;
-  margin-top: 4px;
-}
-.sec-card__sub {
-  font-size: 11px;
-  color: #9ca3af;
-  margin-top: 2px;
-}
-.bar-list {
+.system-switch {
+  flex: none;
   display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 4px 0;
+  align-items: stretch;
+  gap: 5px;
+  padding: 5px;
+  background: #fff;
+  border: 1px solid var(--boss-border);
+  border-radius: 16px;
+  box-shadow: var(--boss-shadow);
+  overflow-x: auto;
 }
-.bar-row {
+.system-tab {
+  flex: 1;
+  min-width: 170px;
   display: flex;
   align-items: center;
   gap: 10px;
+  padding: 9px 14px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  color: #526075;
+  font-family: inherit;
+  transition: background 0.15s, box-shadow 0.15s, color 0.15s;
 }
-.bar-row__label {
-  width: 110px;
+.system-tab:hover {
+  background: #f7f9fc;
+}
+.system-tab.is-active {
+  background: color-mix(in srgb, var(--c) 9%, #fff);
+  color: var(--c);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 28%, #fff);
+}
+.system-tab__icon {
+  width: 32px;
+  height: 32px;
   flex: none;
-  font-size: 13px;
-  color: #4b5563;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  text-align: right;
-}
-.bar-row__track {
-  flex: 1;
-  height: 16px;
-  background: #f1f5f9;
-  border-radius: 8px;
-  overflow: hidden;
-}
-.bar-row__fill {
-  height: 100%;
-  border-radius: 8px;
-  transition: width 0.4s ease;
-  min-width: 3px;
-}
-.bar-row__value {
-  width: 70px;
-  flex: none;
-  font-size: 13px;
-  font-weight: 600;
-  color: #1f2937;
-}
-.list-row {
   display: flex;
-  align-items: flex-start;
-  gap: 9px;
-  padding: 9px 0;
-  border-bottom: 1px solid #f1f5f9;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9px;
+  color: var(--c);
+  background: color-mix(in srgb, var(--c) 10%, #fff);
 }
-.list-row:last-child {
-  border-bottom: none;
+.system-tab.is-active .system-tab__icon {
+  color: #fff;
+  background: var(--c);
+  box-shadow: 0 4px 10px color-mix(in srgb, var(--c) 32%, transparent);
 }
-.list-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  margin-top: 6px;
-  flex: none;
-}
-.list-main {
-  flex: 1;
-  min-width: 0;
-}
-.list-title {
-  font-size: 13.5px;
-  font-weight: 600;
-  margin-bottom: 2px;
-  word-break: break-word;
-}
-.list-right {
+.system-tab__text {
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
-  gap: 2px;
+  min-width: 0;
+  line-height: 1.3;
+}
+.system-tab__name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #1d2939;
+  white-space: nowrap;
+}
+.system-tab.is-active .system-tab__name {
+  color: var(--c);
+}
+.system-tab__sub {
+  font-size: 11.5px;
+  color: #98a2b3;
+  white-space: nowrap;
+}
+.system-tab__current {
+  margin-left: auto;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  color: var(--c);
+  background: #fff;
+  border: 1px solid color-mix(in srgb, var(--c) 22%, #fff);
+  white-space: nowrap;
+}
+.frame-card {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+  border: 1px solid var(--boss-border);
+  border-radius: 18px;
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.06);
+  overflow: hidden;
+}
+.frame-card__bar {
+  height: 3px;
+  flex: none;
+  transition: background 0.2s;
+}
+.frame-card__head {
+  height: 44px;
+  flex: none;
+  padding: 0 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid #eef1f6;
+  background: #fbfcfe;
+}
+.frame-card__title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #1d2939;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.frame-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+.frame-card__viewer {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #667085;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #f2f4f9;
+}
+.frame-card__meta {
+  display: flex;
+  align-items: center;
+  gap: 7px;
   flex: none;
   font-size: 12px;
+  color: #667085;
 }
-.list-extra {
+.frame-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background: #fff;
+}
+.board-frame {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+  background: #fff;
+}
+.frame-state {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: #fff;
+  text-align: center;
+  padding: 24px;
+}
+.frame-state__icon {
+  color: var(--boss-primary);
+}
+.frame-state--error .frame-state__icon {
+  color: #d97706;
+}
+.frame-state__title {
+  font-size: 15px;
   font-weight: 600;
-  color: #374151;
+  color: #1d2939;
 }
-.raw-json {
-  font-size: 12px;
-  background: #f8fafc;
-  padding: 10px;
-  border-radius: 8px;
-  overflow: auto;
-  max-height: 260px;
+.frame-state__desc {
+  font-size: 13px;
+  color: var(--boss-muted);
+  max-width: 460px;
+  line-height: 1.6;
 }
-@media (max-width: 700px) {
-  .sections-grid {
-    grid-template-columns: 1fr;
+.frame-state .el-button {
+  margin-top: 6px;
+}
+.frame-card:fullscreen {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: #fff;
+}
+@media (max-width: 900px) {
+  .boards-page {
+    height: calc(100dvh - 64px);
+    padding: 14px 12px 14px;
+    gap: 10px;
   }
-  .bar-row__label {
-    width: 76px;
+  .boards-head h2 {
+    font-size: 19px;
+  }
+  .boards-head__desc {
+    display: none;
+  }
+  .boards-head__actions .el-button {
+    padding: 8px 11px;
+  }
+  .system-tab {
+    min-width: 146px;
+    padding: 8px 10px;
+  }
+  .system-tab__current {
+    display: none;
+  }
+  .frame-card__head {
+    height: 40px;
+    padding: 0 12px;
+  }
+  .frame-card__viewer {
+    display: none;
+  }
+  .frame-card__meta {
+    font-size: 11.5px;
+  }
+}
+@media (max-width: 560px) {
+  .system-switch {
+    gap: 2px;
+    padding: 4px;
+  }
+  .system-tab {
+    flex: 1;
+    min-width: 0;
+    justify-content: center;
+    gap: 6px;
+    padding: 8px 6px;
+  }
+  .system-tab__sub {
+    display: none;
+  }
+  .system-tab__icon {
+    width: 26px;
+    height: 26px;
+    border-radius: 8px;
+  }
+  .system-tab__name {
+    font-size: 12.5px;
   }
 }
 </style>
