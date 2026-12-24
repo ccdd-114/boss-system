@@ -1,45 +1,56 @@
 <template>
   <div class="login-wrap">
-    <div class="login-glow login-glow--1" />
-    <div class="login-glow login-glow--2" />
-    <div class="login-card">
-      <div class="login-brand">
-        <div class="login-logo">
-          <el-icon :size="28"><DataAnalysis /></el-icon>
+    <div class="login-panel">
+      <div class="login-brand-panel">
+        <div class="login-brand">
+          <div class="login-logo">
+            <el-icon :size="24"><DataAnalysis /></el-icon>
+          </div>
+          <div class="login-brand-name">经营调度台</div>
         </div>
-        <div>
-          <div class="login-title">总经理经营调度台</div>
-          <div class="login-sub">销售 · 技术 · 工程 三系统经营驾驶舱</div>
+        <div class="login-hero">
+          <h1>总经理经营调度台</h1>
+          <p>销售、技术、工程三系统数据，汇成一张清晰的经营视图。</p>
+        </div>
+        <div class="login-systems">
+          <span><i style="background: #3b82f6" />销售 CRM</span>
+          <span><i style="background: #8b5cf6" />技术支持</span>
+          <span><i style="background: #10b981" />工程管理</span>
         </div>
       </div>
-      <el-form class="login-form" @submit.prevent="submit">
-        <el-form-item>
-          <el-input
-            v-model="form.username"
-            size="large"
-            placeholder="账号"
-            :prefix-icon="User"
-            autocomplete="username"
-            @keyup.enter="submit"
-          />
-        </el-form-item>
-        <el-form-item>
-          <el-input
-            v-model="form.password"
-            size="large"
-            type="password"
-            placeholder="密码"
-            :prefix-icon="Lock"
-            show-password
-            autocomplete="current-password"
-            @keyup.enter="submit"
-          />
-        </el-form-item>
-        <el-button class="login-btn" type="primary" size="large" :loading="loading" @click="submit">
-          登 录
-        </el-button>
-      </el-form>
-      <div class="login-footer">仅限授权人员访问，数据来自 CRM / 技术支持 / EPC 系统</div>
+
+      <div class="login-form-panel">
+        <div class="login-form-title">欢迎回来</div>
+        <div class="login-form-sub">请登录您的账号</div>
+        <el-form class="login-form" @submit.prevent="submit">
+          <el-form-item>
+            <el-input
+              v-model="form.username"
+              size="large"
+              placeholder="账号"
+              :prefix-icon="User"
+              autocomplete="username"
+              @keyup.enter="submit"
+            />
+          </el-form-item>
+          <el-form-item>
+            <el-input
+              v-model="form.password"
+              size="large"
+              type="password"
+              placeholder="密码"
+              :prefix-icon="Lock"
+              show-password
+              autocomplete="current-password"
+              @keyup.enter="submit"
+            />
+          </el-form-item>
+          <el-button class="login-btn" type="primary" size="large" :loading="loading" @click="submit">
+            登 录
+          </el-button>
+        </el-form>
+        <div class="login-footer">仅限授权人员访问</div>
+      </div>
     </div>
   </div>
 </template>
@@ -78,86 +89,165 @@ async function submit() {
 
 <style scoped>
 .login-wrap {
-  position: relative;
   min-height: 100vh;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 55%, #3b5bdb 100%);
-  overflow: hidden;
-  padding: 20px;
+  padding: 24px;
+  background:
+    radial-gradient(700px 420px at 12% 8%, #e8edff 0%, transparent 60%),
+    radial-gradient(600px 380px at 92% 92%, #e6f4f1 0%, transparent 60%),
+    #f4f6fa;
 }
-.login-glow {
-  position: absolute;
-  border-radius: 50%;
-  filter: blur(80px);
-  opacity: 0.45;
-}
-.login-glow--1 {
-  width: 420px;
-  height: 420px;
-  background: #6366f1;
-  top: -120px;
-  right: -80px;
-}
-.login-glow--2 {
-  width: 360px;
-  height: 360px;
-  background: #22d3ee;
-  bottom: -120px;
-  left: -60px;
-}
-.login-card {
-  position: relative;
-  z-index: 1;
+.login-panel {
   width: 100%;
-  max-width: 420px;
-  background: rgba(255, 255, 255, 0.97);
-  border-radius: 20px;
-  padding: 34px 32px 26px;
-  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.35);
+  max-width: 900px;
+  min-height: 520px;
+  display: grid;
+  grid-template-columns: 1.05fr 0.95fr;
+  background: #ffffff;
+  border-radius: 24px;
+  overflow: hidden;
+  border: 1px solid var(--boss-border);
+  box-shadow: 0 30px 70px rgba(15, 23, 42, 0.12);
+}
+.login-brand-panel {
+  background: linear-gradient(160deg, #101a38 0%, #172a5c 58%, #203c86 100%);
+  color: #fff;
+  padding: 42px 40px;
+  display: flex;
+  flex-direction: column;
 }
 .login-brand {
   display: flex;
   align-items: center;
-  gap: 14px;
-  margin-bottom: 26px;
+  gap: 11px;
 }
 .login-logo {
-  width: 52px;
-  height: 52px;
-  border-radius: 14px;
-  background: linear-gradient(135deg, #3b5bdb, #6366f1);
-  color: #fff;
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.16);
   display: flex;
   align-items: center;
   justify-content: center;
-  flex: none;
-  box-shadow: 0 8px 18px rgba(59, 91, 219, 0.35);
 }
-.login-title {
-  font-size: 20px;
-  font-weight: 800;
-  color: #111827;
-  letter-spacing: 0.5px;
+.login-brand-name {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
 }
-.login-sub {
+.login-hero {
+  margin-top: auto;
+  margin-bottom: 34px;
+}
+.login-hero h1 {
+  margin: 0 0 12px;
+  font-size: 30px;
+  line-height: 1.3;
+  font-weight: 700;
+  letter-spacing: -0.4px;
+}
+.login-hero p {
+  margin: 0;
+  max-width: 320px;
+  font-size: 13.5px;
+  line-height: 1.7;
+  color: rgba(255, 255, 255, 0.66);
+}
+.login-systems {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.login-systems span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 11px;
+  border-radius: 999px;
   font-size: 12px;
-  color: #6b7280;
-  margin-top: 4px;
+  color: rgba(255, 255, 255, 0.82);
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+.login-systems i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+.login-form-panel {
+  padding: 54px 48px 40px;
+  display: flex;
+  flex-direction: column;
+}
+.login-form-title {
+  font-size: 22px;
+  font-weight: 700;
+  color: #101828;
+}
+.login-form-sub {
+  font-size: 13px;
+  color: var(--boss-muted);
+  margin: 6px 0 28px;
+}
+.login-form :deep(.el-form-item) {
+  margin-bottom: 18px;
+}
+.login-form :deep(.el-input__wrapper) {
+  padding: 2px 14px;
+  border-radius: 12px;
+  background: #f8f9fc;
+  box-shadow: 0 0 0 1px #e7ebf2 inset;
+}
+.login-form :deep(.el-input__wrapper.is-focus) {
+  background: #fff;
+  box-shadow: 0 0 0 1px var(--boss-primary) inset, 0 0 0 3px rgba(49, 85, 217, 0.1);
+}
+.login-form :deep(.el-input__inner) {
+  height: 42px;
 }
 .login-btn {
   width: 100%;
-  margin-top: 6px;
-  height: 44px;
+  height: 46px;
+  margin-top: 4px;
   font-size: 15px;
   font-weight: 600;
   letter-spacing: 2px;
+  border-radius: 12px;
 }
 .login-footer {
-  margin-top: 18px;
-  text-align: center;
+  margin-top: auto;
+  padding-top: 28px;
   font-size: 12px;
-  color: #9ca3af;
+  color: #a3adbd;
+  text-align: center;
+}
+@media (max-width: 760px) {
+  .login-wrap {
+    padding: 14px;
+  }
+  .login-panel {
+    max-width: 440px;
+    min-height: 0;
+    grid-template-columns: 1fr;
+    border-radius: 20px;
+  }
+  .login-brand-panel {
+    padding: 24px 24px 22px;
+  }
+  .login-hero {
+    margin: 24px 0 18px;
+  }
+  .login-hero h1 {
+    font-size: 22px;
+  }
+  .login-hero p {
+    display: none;
+  }
+  .login-form-panel {
+    padding: 28px 24px 24px;
+  }
 }
 </style>

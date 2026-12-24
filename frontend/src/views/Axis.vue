@@ -3,7 +3,7 @@
     <div class="page-head">
       <div>
         <h2 class="page-head__title">业务全轴</h2>
-        <p class="page-head__desc">串联销售、技术、工程三系统的业务事件，按业务主体（bizKey）还原完整推进轨迹</p>
+        <p class="page-head__desc">销售、技术、工程三系统事件汇成一条业务时间线</p>
       </div>
       <el-button :loading="loading" :icon="Refresh" @click="reload">刷新</el-button>
     </div>
@@ -11,51 +11,93 @@
     <div class="summary-grid">
       <div class="summary-card">
         <div class="summary-card__num">{{ summary.total ?? '—' }}</div>
-        <div class="summary-card__label">事件总数</div>
+        <div class="summary-card__label">全部事件</div>
       </div>
       <div class="summary-card">
-        <div class="summary-card__num" style="color: #10b981">{{ summary.linked ?? '—' }}</div>
-        <div class="summary-card__label">已关联业务链路</div>
+        <div class="summary-card__num" style="color: #0e9384">{{ summary.linked ?? '—' }}</div>
+        <div class="summary-card__label">已关联业务</div>
       </div>
       <div class="summary-card">
-        <div class="summary-card__num" style="color: #f59e0b">{{ summary.unlinked ?? '—' }}</div>
-        <div class="summary-card__label">未关联事件</div>
+        <div class="summary-card__num" style="color: #d97706">{{ summary.unlinked ?? '—' }}</div>
+        <div class="summary-card__label">待关联事件</div>
       </div>
       <div class="summary-card">
-        <div class="summary-card__num" style="color: #3b5bdb">{{ summary.subjects ?? '—' }}</div>
+        <div class="summary-card__num" style="color: #3155d9">{{ summary.subjects ?? '—' }}</div>
         <div class="summary-card__label">业务主体</div>
       </div>
     </div>
 
-    <div class="card">
+    <div class="card axis-card">
       <el-tabs v-model="activeTab" @tab-change="onTabChange">
-        <!-- 三车道 -->
-        <el-tab-pane label="三车道视图" name="lanes">
+        <!-- 统一业务时间轴 -->
+        <el-tab-pane label="业务时间轴" name="timeline">
           <div class="toolbar">
-            <el-input v-model="filters.keyword" clearable placeholder="搜索事件/项目/客户" style="width: 220px" @keyup.enter="reloadLanes" @clear="reloadLanes" />
-            <el-date-picker v-model="filters.since" type="date" value-format="YYYY-MM-DD" placeholder="起始日期" style="width: 150px" @change="reloadLanes" />
-            <el-button type="primary" @click="reloadLanes">查询</el-button>
-            <span class="muted">仅展示最近事件，点击业务链路查看完整轨迹</span>
+            <el-radio-group v-model="filters.system" @change="loadTimeline(true)">
+              <el-radio-button value="">全部系统</el-radio-button>
+              <el-radio-button value="CRM">销售</el-radio-button>
+              <el-radio-button value="TECH">技术</el-radio-button>
+              <el-radio-button value="EPC">工程</el-radio-button>
+            </el-radio-group>
+            <el-input
+              v-model="filters.keyword"
+              clearable
+              placeholder="搜索事件 / 项目 / 客户"
+              style="width: 220px"
+              @keyup.enter="loadTimeline(true)"
+              @clear="loadTimeline(true)"
+            />
+            <el-date-picker
+              v-model="filters.since"
+              type="date"
+              value-format="YYYY-MM-DD"
+              placeholder="起始日期"
+              style="width: 150px"
+              @change="loadTimeline(true)"
+            />
+            <el-button type="primary" @click="loadTimeline(true)">查询</el-button>
+            <span class="muted">共 {{ axisTotal }} 条事件</span>
           </div>
-          <div class="lanes">
-            <div v-for="lane in LANES" :key="lane.key" class="lane" :style="{ '--lane-color': lane.color }">
-              <div class="lane__head">
-                <span class="lane__dot" />
-                <span class="lane__name">{{ lane.label }}</span>
-                <span class="muted">{{ (laneEvents[lane.key] || []).length }} 条</span>
-              </div>
-              <div v-if="!(laneEvents[lane.key] || []).length" class="lane__empty">暂无事件</div>
-              <div v-for="ev in laneEvents[lane.key] || []" :key="ev.id || ev.eventId" class="lane-card" @click="openEvent(ev)">
-                <div class="lane-card__title">{{ ev.title }}</div>
-                <div v-if="ev.summary" class="lane-card__summary">{{ ev.summary }}</div>
-                <div class="lane-card__meta">
-                  <span v-if="ev.bizName" class="lane-card__biz">{{ ev.bizName }}</span>
-                  <el-tag v-if="ev.severity && ev.severity !== 'NORMAL'" size="small" :type="ev.severity === 'HIGH' ? 'danger' : 'warning'">{{ severityLabel(ev.severity) }}</el-tag>
+
+          <div v-loading="axisLoading" class="axis-wrap">
+            <div v-if="!axisEvents.length && !axisLoading" class="axis-empty">
+              <el-empty description="暂无业务事件" :image-size="70" />
+            </div>
+            <div v-else class="timeline">
+              <template v-for="(ev, i) in axisEvents" :key="ev.id || ev.eventId || i">
+                <div v-if="i === 0 || !sameDay(ev.occurredAt, axisEvents[i - 1].occurredAt)" class="timeline-day">
+                  {{ dayLabel(ev.occurredAt) }}
                 </div>
-                <div class="lane-card__foot">
-                  <span>{{ ev.actor || ev.ownerName || '—' }}</span>
-                  <span>{{ fmtTime(ev.occurredAt) }}</span>
+                <div class="timeline-item">
+                  <div class="timeline-time" :title="fmtTime(ev.occurredAt)">{{ timeOnly(ev.occurredAt) }}</div>
+                  <div class="timeline-rail">
+                    <span class="timeline-node" :style="{ background: systemColor(ev.sourceSystem) }" />
+                  </div>
+                  <div class="timeline-card" @click="openEvent(ev)">
+                    <div class="timeline-card__head">
+                      <span class="sys-badge" :style="{ '--c': systemColor(ev.sourceSystem) }">
+                        {{ systemName(ev.sourceSystem) }}
+                      </span>
+                      <span class="timeline-card__title">{{ ev.title }}</span>
+                      <el-tag
+                        v-if="ev.severity && ev.severity !== 'NORMAL'"
+                        size="small"
+                        :type="ev.severity === 'HIGH' || ev.severity === 'CRITICAL' ? 'danger' : 'warning'"
+                      >
+                        {{ severityLabel(ev.severity) }}
+                      </el-tag>
+                    </div>
+                    <div v-if="ev.summary" class="timeline-card__summary">{{ ev.summary }}</div>
+                    <div v-if="hasMeta(ev)" class="timeline-card__meta">
+                      <span v-if="ev.bizName">业务：{{ ev.bizName }}</span>
+                      <span v-if="ev.customerName">客户：{{ ev.customerName }}</span>
+                      <span v-if="ev.phase">{{ ev.phase }}</span>
+                      <span v-if="ev.actor || ev.ownerName">{{ ev.actor || ev.ownerName }}</span>
+                    </div>
+                  </div>
                 </div>
+              </template>
+              <div v-if="axisEvents.length < axisTotal" class="load-more">
+                <el-button :loading="axisLoading" @click="loadMore">加载更多</el-button>
               </div>
             </div>
           </div>
@@ -79,12 +121,17 @@
             <el-table-column label="金额" width="120">
               <template #default="{ row }">{{ row.amount ? fmtAmount(row.amount) : '—' }}</template>
             </el-table-column>
-            <el-table-column label="覆盖系统" width="170">
+            <el-table-column label="覆盖系统" width="190">
               <template #default="{ row }">
                 <div class="flex gap-8 flex-wrap">
-                  <el-tag v-for="l in row.lanes || []" :key="l" size="small" effect="plain" :color="systemColor(l)" style="color: #fff; border: none">
-                    {{ laneLabel(l) }}
-                  </el-tag>
+                  <span
+                    v-for="l in row.lanes || []"
+                    :key="l"
+                    class="sys-badge"
+                    :style="{ '--c': systemColor(laneToSystem(l)) }"
+                  >
+                    {{ systemName(laneToSystem(l)) }}
+                  </span>
                   <span v-if="!(row.lanes || []).length" class="muted">—</span>
                 </div>
               </template>
@@ -122,14 +169,12 @@
               <el-option label="工程管理" value="EPC" />
             </el-select>
             <el-button type="primary" @click="loadUnlinked">刷新</el-button>
-            <span class="muted">尚未匹配到业务主体的事件，系统会自动按项目编号/客户等信息关联</span>
+            <span class="muted">尚未匹配到业务主体的事件，系统会自动按项目编号 / 客户等信息关联</span>
           </div>
           <el-table v-loading="unlinkedLoading" :data="unlinked" border>
             <el-table-column label="来源系统" width="110">
               <template #default="{ row }">
-                <el-tag size="small" effect="plain" :color="systemColor(row.sourceSystem)" style="color: #fff; border: none">
-                  {{ systemName(row.sourceSystem) }}
-                </el-tag>
+                <span class="sys-badge" :style="{ '--c': systemColor(row.sourceSystem) }">{{ systemName(row.sourceSystem) }}</span>
               </template>
             </el-table-column>
             <el-table-column prop="title" label="事件" min-width="200" />
@@ -172,10 +217,15 @@
     <el-drawer v-model="chainVisible" :title="chainDetail?.bizName || '业务链路详情'" size="620px">
       <template v-if="chainDetail">
         <div class="drawer-section">
-          <div class="flex gap-12 flex-wrap items-center">
-            <el-tag v-for="l in chainDetail.lanes || []" :key="l" effect="dark" :color="systemColor(l)" style="border: none">
-              {{ laneLabel(l) }}
-            </el-tag>
+          <div class="flex gap-8 flex-wrap items-center">
+            <span
+              v-for="l in chainDetail.lanes || []"
+              :key="l"
+              class="sys-badge"
+              :style="{ '--c': systemColor(laneToSystem(l)) }"
+            >
+              {{ systemName(laneToSystem(l)) }}
+            </span>
             <span class="muted">共 {{ chainDetail.eventCount ?? 0 }} 个事件</span>
             <span class="muted">首次：{{ fmtTime(chainDetail.firstAt) }}</span>
             <span class="muted">最近：{{ fmtTime(chainDetail.lastAt) }}</span>
@@ -188,7 +238,7 @@
           </div>
         </div>
         <div class="drawer-section">
-          <div class="drawer-section__title">轨迹时间线</div>
+          <div class="drawer-section__title">完整轨迹</div>
           <el-timeline v-if="(chainDetail.recentEvents || []).length">
             <el-timeline-item
               v-for="ev in chainDetail.recentEvents"
@@ -199,9 +249,9 @@
             >
               <div class="tl-card" @click="openEvent(ev)">
                 <div class="flex items-center gap-8 flex-wrap">
-                  <el-tag size="small" effect="plain" :color="systemColor(ev.sourceSystem)" style="color: #fff; border: none">
+                  <span class="sys-badge" :style="{ '--c': systemColor(ev.sourceSystem) }">
                     {{ systemName(ev.sourceSystem) }}
-                  </el-tag>
+                  </span>
                   <span class="tl-card__title">{{ ev.title }}</span>
                   <el-tag v-if="ev.phase" size="small" effect="plain">{{ ev.phase }}</el-tag>
                 </div>
@@ -210,7 +260,7 @@
             </el-timeline-item>
           </el-timeline>
           <div v-else class="muted">暂无事件</div>
-          <el-button class="load-more" text type="primary" @click="loadChainEvents(chainDetail)">加载完整事件列表</el-button>
+          <el-button class="load-more-btn" text type="primary" @click="loadChainEvents(chainDetail)">加载完整事件列表</el-button>
         </div>
       </template>
     </el-drawer>
@@ -225,8 +275,7 @@
         <div class="drawer-section">
           <el-descriptions :column="1" border size="small">
             <el-descriptions-item label="来源系统">{{ systemName(eventDetail.sourceSystem) }}</el-descriptions-item>
-            <el-descriptions-item label="业务车道">{{ laneLabel(eventDetail.lane) }}</el-descriptions-item>
-            <el-descriptions-item label="业务主体">{{ eventDetail.bizName || eventDetail.bizKey || '—' }}</el-descriptions-item>
+            <el-descriptions-item label="业务">{{ eventDetail.bizName || eventDetail.bizKey || '—' }}</el-descriptions-item>
             <el-descriptions-item label="客户">{{ eventDetail.customerName || '—' }}</el-descriptions-item>
             <el-descriptions-item label="负责人">{{ eventDetail.ownerName || '—' }}</el-descriptions-item>
             <el-descriptions-item label="金额">{{ eventDetail.amount ? fmtAmount(eventDetail.amount) : '—' }}</el-descriptions-item>
@@ -259,20 +308,20 @@ import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import { get } from '@/api/http'
-import { fmtAmount, fmtTime, systemColor, systemName, severityLabel } from '@/utils/format'
+import { fmtAmount, fmtDate, fmtTime, systemColor, systemName, severityLabel } from '@/utils/format'
 
-const LANES = [
-  { key: 'SALES', label: '销售车道', color: '#3b82f6' },
-  { key: 'TECH', label: '技术车道', color: '#8b5cf6' },
-  { key: 'EPC', label: '工程车道', color: '#10b981' },
-]
 const route = useRoute()
 
 const loading = ref(false)
-const activeTab = ref('lanes')
+const activeTab = ref('timeline')
 const summary = ref<any>({})
-const filters = reactive({ keyword: '', since: '' as any })
-const laneEvents = ref<Record<string, any[]>>({ SALES: [], TECH: [], EPC: [] })
+
+const filters = reactive({ system: '', keyword: '', since: '' as any })
+const axisEvents = ref<any[]>([])
+const axisTotal = ref(0)
+const axisPage = ref(0)
+const axisSize = 40
+const axisLoading = ref(false)
 
 const chainsLoading = ref(false)
 const chains = ref<any[]>([])
@@ -303,26 +352,32 @@ async function loadSummary() {
   }
 }
 
-async function reloadLanes() {
-  loading.value = true
-  try {
-    const results = await Promise.all(
-      LANES.map((l) =>
-        get<{ items: any[] }>('/axis/events', {
-          lane: l.key,
-          keyword: filters.keyword,
-          since: filters.since,
-          page: 0,
-          size: 30,
-        }).catch(() => ({ items: [] })),
-      ),
-    )
-    const map: Record<string, any[]> = {}
-    LANES.forEach((l, i) => (map[l.key] = results[i]?.items || []))
-    laneEvents.value = map
-  } finally {
-    loading.value = false
+async function loadTimeline(reset = true) {
+  if (reset) {
+    axisPage.value = 0
   }
+  axisLoading.value = true
+  try {
+    const res = await get<any>('/axis/events', {
+      system: filters.system,
+      keyword: filters.keyword,
+      since: filters.since,
+      page: axisPage.value,
+      size: axisSize,
+    })
+    const items = res?.items || []
+    axisEvents.value = reset ? items : [...axisEvents.value, ...items]
+    axisTotal.value = Number(res?.total ?? axisEvents.value.length)
+  } catch (e: any) {
+    ElMessage.error(e?.message || '加载业务时间轴失败')
+  } finally {
+    axisLoading.value = false
+  }
+}
+
+function loadMore() {
+  axisPage.value += 1
+  loadTimeline(false)
 }
 
 async function loadChains() {
@@ -363,7 +418,7 @@ async function loadSubjects() {
 }
 
 function onTabChange(name: any) {
-  if (name === 'lanes') reloadLanes()
+  if (name === 'timeline') loadTimeline(true)
   else if (name === 'chains') loadChains()
   else if (name === 'unlinked') loadUnlinked()
   else if (name === 'subjects') loadSubjects()
@@ -401,17 +456,45 @@ function openSource(url: string) {
   window.open(url, '_blank')
 }
 
-function laneLabel(lane?: string) {
-  if (lane === 'SALES') return '销售'
-  if (lane === 'TECH') return '技术'
-  if (lane === 'EPC') return '工程'
-  return systemName(lane)
+function laneToSystem(lane?: string) {
+  if (lane === 'SALES') return 'CRM'
+  if (lane === 'TECH') return 'TECH'
+  if (lane === 'EPC') return 'EPC'
+  return lane || 'CRM'
+}
+
+function timeOnly(v?: string | null) {
+  const s = fmtTime(v)
+  return s.length >= 16 ? s.slice(11, 16) : '—'
+}
+
+function sameDay(a?: string | null, b?: string | null) {
+  return fmtDate(a) === fmtDate(b)
+}
+
+function dayLabel(v?: string | null) {
+  const s = fmtDate(v)
+  if (s === '—') return '时间未知'
+  const d = new Date(s + 'T00:00:00')
+  if (Number.isNaN(d.getTime())) return s
+  const today = new Date()
+  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1)
+  const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
+  const yesterdayKey = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, '0')}-${String(yesterday.getDate()).padStart(2, '0')}`
+  const text = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'short' }).format(d)
+  if (s === todayKey) return `今天 · ${text}`
+  if (s === yesterdayKey) return `昨天 · ${text}`
+  return text
+}
+
+function hasMeta(ev: any) {
+  return Boolean(ev.bizName || ev.customerName || ev.phase || ev.actor || ev.ownerName)
 }
 
 async function reload() {
   loading.value = true
   try {
-    await Promise.all([loadSummary(), reloadLanes()])
+    await Promise.all([loadSummary(), loadTimeline(true)])
   } finally {
     loading.value = false
   }
@@ -421,8 +504,9 @@ async function reload() {
 }
 
 onMounted(async () => {
-  if (route.query.tab && ['lanes', 'chains', 'unlinked', 'subjects'].includes(String(route.query.tab))) {
-    activeTab.value = String(route.query.tab)
+  const q = String(route.query.tab || '')
+  if (['timeline', 'lanes', 'chains', 'unlinked', 'subjects'].includes(q)) {
+    activeTab.value = q === 'lanes' ? 'timeline' : q
   }
   await loadSummary()
   onTabChange(activeTab.value)
@@ -432,114 +516,158 @@ onMounted(async () => {
 <style scoped>
 .summary-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-  gap: 12px;
-  margin-bottom: 14px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 16px;
 }
 .summary-card {
   background: #fff;
-  border-radius: 12px;
-  padding: 14px 18px;
+  border-radius: 14px;
+  padding: 16px 18px;
   border: 1px solid var(--boss-border);
   box-shadow: var(--boss-shadow);
 }
 .summary-card__num {
-  font-size: 26px;
-  font-weight: 800;
-  color: #111827;
+  font-size: 25px;
+  font-weight: 700;
+  color: #101828;
   line-height: 1.2;
+  letter-spacing: -0.4px;
 }
 .summary-card__label {
   font-size: 12.5px;
   color: var(--boss-muted);
   margin-top: 4px;
 }
-.lanes {
+.axis-card {
+  padding-top: 10px;
+}
+.axis-wrap {
+  min-height: 220px;
+}
+.axis-empty {
+  padding: 20px 0;
+}
+.timeline {
+  position: relative;
+  padding: 4px 0 8px;
+}
+.timeline-day {
+  padding-left: 96px;
+  margin: 18px 0 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #98a2b3;
+  letter-spacing: 0.2px;
+}
+.timeline-day:first-child {
+  margin-top: 4px;
+}
+.timeline-item {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
-  align-items: start;
+  grid-template-columns: 78px 18px minmax(0, 1fr);
+  gap: 0 10px;
+  align-items: stretch;
 }
-.lane {
-  background: #f8fafc;
-  border-radius: 12px;
-  padding: 12px;
+.timeline-time {
+  padding-top: 13px;
+  text-align: right;
+  font-size: 12px;
+  color: #98a2b3;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+}
+.timeline-rail {
+  position: relative;
+  display: flex;
+  justify-content: center;
+}
+.timeline-rail::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: #e4e9f2;
+}
+.timeline-item:last-child .timeline-rail::before {
+  bottom: 22px;
+}
+.timeline-node {
+  position: relative;
+  z-index: 1;
+  width: 9px;
+  height: 9px;
+  margin-top: 19px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 3px #fff;
+}
+.timeline-card {
+  background: #fff;
   border: 1px solid var(--boss-border);
-  min-height: 180px;
+  border-radius: 12px;
+  padding: 12px 14px;
+  margin-bottom: 10px;
+  cursor: pointer;
+  transition: border-color 0.15s, box-shadow 0.15s, transform 0.15s;
 }
-.lane__head {
+.timeline-card:hover {
+  border-color: #cfd9ee;
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.06);
+  transform: translateY(-1px);
+}
+.timeline-card__head {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 10px;
-  font-weight: 700;
-  color: #111827;
+  flex-wrap: wrap;
 }
-.lane__dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: var(--lane-color);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--lane-color) 18%, transparent);
-}
-.lane__name {
+.timeline-card__title {
+  flex: 1;
+  min-width: 0;
   font-size: 14px;
+  font-weight: 600;
+  color: #1d2939;
+  line-height: 1.45;
 }
-.lane__empty {
-  text-align: center;
-  color: #9ca3af;
-  padding: 30px 0;
-  font-size: 13px;
-}
-.lane-card {
-  background: #fff;
-  border-radius: 10px;
-  padding: 10px 12px;
-  margin-bottom: 9px;
-  border: 1px solid #eef2f7;
-  border-left: 3px solid var(--lane-color);
-  cursor: pointer;
-  transition: all 0.15s;
-}
-.lane-card:hover {
-  box-shadow: 0 6px 16px rgba(31, 41, 55, 0.08);
-  transform: translateY(-1px);
-}
-.lane-card__title {
-  font-size: 13.5px;
-  font-weight: 650;
-  margin-bottom: 4px;
-  word-break: break-word;
-}
-.lane-card__summary {
+.timeline-card__summary {
+  margin-top: 5px;
   font-size: 12.5px;
-  color: #4b5563;
-  line-height: 1.5;
-  margin-bottom: 6px;
+  color: #667085;
+  line-height: 1.55;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
-.lane-card__meta {
+.timeline-card__meta {
+  margin-top: 8px;
   display: flex;
-  align-items: center;
-  gap: 6px;
   flex-wrap: wrap;
-  margin-bottom: 5px;
+  gap: 4px 14px;
+  font-size: 12px;
+  color: #98a2b3;
 }
-.lane-card__biz {
+.sys-badge {
+  --c: #3155d9;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 6px;
   font-size: 11.5px;
-  color: #6b7280;
-  background: #f3f4f6;
-  padding: 1px 6px;
-  border-radius: 5px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--c);
+  background: color-mix(in srgb, var(--c) 11%, #ffffff);
 }
-.lane-card__foot {
+.load-more {
   display: flex;
-  justify-content: space-between;
-  font-size: 11.5px;
-  color: #9ca3af;
+  justify-content: center;
+  padding: 8px 0 4px 96px;
+}
+.load-more-btn {
+  margin-top: 4px;
 }
 .chain-name {
   font-weight: 600;
@@ -570,12 +698,20 @@ onMounted(async () => {
   margin-top: 4px;
   line-height: 1.5;
 }
-.load-more {
-  margin-top: 4px;
-}
 @media (max-width: 900px) {
-  .lanes {
-    grid-template-columns: 1fr;
+  .summary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .timeline-item {
+    grid-template-columns: 46px 16px minmax(0, 1fr);
+    gap: 0 6px;
+  }
+  .timeline-day {
+    padding-left: 68px;
+  }
+  .load-more {
+    padding-left: 68px;
   }
 }
 </style>

@@ -46,14 +46,22 @@
               <el-icon :size="18"><Refresh /></el-icon>
             </el-button>
           </el-tooltip>
-          <div class="topbar__user">
-            <div class="avatar">{{ (auth.user?.nickname || auth.user?.username || '?').slice(0, 1) }}</div>
-            <div class="topbar__user-text">
-              <div class="topbar__user-name">{{ auth.user?.nickname || auth.user?.username }}</div>
-              <div class="topbar__user-role">{{ auth.roleLabel }}</div>
+          <el-dropdown trigger="click" @command="onUserCommand">
+            <div class="topbar__user">
+              <div class="avatar">{{ (auth.user?.nickname || auth.user?.username || '?').slice(0, 1) }}</div>
+              <div class="topbar__user-text">
+                <div class="topbar__user-name">{{ auth.user?.nickname || auth.user?.username }}</div>
+                <div class="topbar__user-role">{{ auth.roleLabel }}</div>
+              </div>
+              <el-icon class="topbar__user-caret"><ArrowDown /></el-icon>
             </div>
-          </div>
-          <el-button text @click="logout">退出</el-button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item command="password" :icon="Key">修改密码</el-dropdown-item>
+                <el-dropdown-item command="logout" :icon="SwitchButton" divided>退出登录</el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
         </div>
       </header>
       <el-scrollbar class="content">
@@ -88,13 +96,59 @@
         </div>
       </div>
     </el-drawer>
+
+    <el-dialog
+      v-model="pwdVisible"
+      title="修改密码"
+      width="430px"
+      append-to-body
+      :close-on-click-modal="false"
+      @closed="resetPwdForm"
+    >
+      <el-form ref="pwdFormRef" :model="pwdForm" :rules="pwdRules" label-position="top" @submit.prevent="submitPwd">
+        <el-form-item label="原密码" prop="oldPassword">
+          <el-input
+            v-model="pwdForm.oldPassword"
+            type="password"
+            show-password
+            placeholder="请输入当前密码"
+            autocomplete="current-password"
+          />
+        </el-form-item>
+        <el-form-item label="新密码" prop="newPassword">
+          <el-input
+            v-model="pwdForm.newPassword"
+            type="password"
+            show-password
+            placeholder="8~64 位，包含字母和数字"
+            autocomplete="new-password"
+          />
+        </el-form-item>
+        <el-form-item label="确认新密码" prop="confirmPassword">
+          <el-input
+            v-model="pwdForm.confirmPassword"
+            type="password"
+            show-password
+            placeholder="请再次输入新密码"
+            autocomplete="new-password"
+            @keyup.enter="submitPwd"
+          />
+        </el-form-item>
+      </el-form>
+      <div class="pwd-tip">修改成功后，其他设备上的登录会失效。</div>
+      <template #footer>
+        <el-button @click="pwdVisible = false">取消</el-button>
+        <el-button type="primary" :loading="pwdSubmitting" @click="submitPwd">确认修改</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
+import { Key, SwitchButton } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/store/auth'
 import { get, post } from '@/api/http'
 
@@ -105,6 +159,37 @@ const collapsed = ref(false)
 const drawerVisible = ref(false)
 const syncing = ref(false)
 const badges = ref<Record<string, number>>({})
+
+const pwdVisible = ref(false)
+const pwdSubmitting = ref(false)
+const pwdFormRef = ref<FormInstance>()
+const pwdForm = reactive({ oldPassword: '', newPassword: '', confirmPassword: '' })
+
+const pwdRules: FormRules = {
+  oldPassword: [{ required: true, message: '请输入原密码', trigger: 'blur' }],
+  newPassword: [
+    {
+      validator: (_rule, value, callback) => {
+        if (!value) return callback(new Error('请输入新密码'))
+        if (value.length < 8 || value.length > 64) return callback(new Error('新密码长度需为 8~64 位'))
+        if (!/[A-Za-z]/.test(value) || !/\d/.test(value)) return callback(new Error('新密码需同时包含字母和数字'))
+        if (value === pwdForm.oldPassword) return callback(new Error('新密码不能与原密码相同'))
+        callback()
+      },
+      trigger: 'blur',
+    },
+  ],
+  confirmPassword: [
+    {
+      validator: (_rule, value, callback) => {
+        if (!value) return callback(new Error('请再次输入新密码'))
+        if (value !== pwdForm.newPassword) return callback(new Error('两次输入的新密码不一致'))
+        callback()
+      },
+      trigger: 'blur',
+    },
+  ],
+}
 
 const menuGroups = [
   {
@@ -176,6 +261,43 @@ async function runSync() {
   }
 }
 
+function onUserCommand(command: string) {
+  if (command === 'password') {
+    pwdVisible.value = true
+  } else if (command === 'logout') {
+    logout()
+  }
+}
+
+function resetPwdForm() {
+  pwdForm.oldPassword = ''
+  pwdForm.newPassword = ''
+  pwdForm.confirmPassword = ''
+  pwdFormRef.value?.clearValidate()
+}
+
+async function submitPwd() {
+  if (!pwdFormRef.value) return
+  try {
+    await pwdFormRef.value.validate()
+  } catch {
+    return
+  }
+  pwdSubmitting.value = true
+  try {
+    await post('/auth/change-password', {
+      oldPassword: pwdForm.oldPassword,
+      newPassword: pwdForm.newPassword,
+    })
+    ElMessage.success('密码已修改，其他设备需重新登录')
+    pwdVisible.value = false
+  } catch (e: any) {
+    ElMessage.error(e?.message || '修改密码失败')
+  } finally {
+    pwdSubmitting.value = false
+  }
+}
+
 async function logout() {
   try {
     await ElMessageBox.confirm('确定退出登录？', '退出', { type: 'warning' })
@@ -201,64 +323,66 @@ watch(() => route.path, loadBadges)
   display: flex;
   height: 100vh;
   overflow: hidden;
+  background: var(--boss-bg);
 }
 .sidebar {
-  width: 220px;
+  width: 224px;
   flex: none;
-  background: linear-gradient(180deg, #141e3c 0%, #1b2a55 60%, #1e3a8a 100%);
-  color: #cbd5e1;
+  background: #ffffff;
+  color: var(--boss-text-2);
   display: flex;
   flex-direction: column;
   transition: width 0.2s ease;
+  border-right: 1px solid var(--boss-border);
   z-index: 20;
 }
 .layout--collapsed .sidebar {
-  width: 68px;
+  width: 72px;
 }
 .sidebar__brand {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 18px 16px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  min-height: 66px;
+  gap: 11px;
+  padding: 20px 18px;
+  min-height: 68px;
 }
 .sidebar__logo {
   width: 36px;
   height: 36px;
-  border-radius: 10px;
+  border-radius: 11px;
   flex: none;
-  background: linear-gradient(135deg, #4f6ef7, #818cf8);
-  color: #fff;
+  background: #1e293b;
+  color: #ffffff;
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 4px 12px rgba(79, 110, 247, 0.4);
+  box-shadow: 0 4px 10px rgba(15, 23, 42, 0.16);
 }
 .sidebar__name {
   font-size: 15px;
-  font-weight: 800;
-  color: #fff;
+  font-weight: 700;
+  color: #0f172a;
   white-space: nowrap;
+  letter-spacing: 0.2px;
 }
 .sidebar__sub {
   font-size: 10px;
-  letter-spacing: 1.5px;
-  color: #94a3b8;
+  letter-spacing: 1.4px;
+  color: #98a2b3;
   margin-top: 2px;
 }
 .sidebar__scroll {
   flex: 1;
-  padding: 8px 0;
-}
-.menu-group {
   padding: 6px 0;
 }
+.menu-group {
+  padding: 7px 0;
+}
 .menu-group__title {
-  padding: 8px 20px 4px;
+  padding: 6px 20px 5px;
   font-size: 11px;
-  color: #7c8db5;
-  letter-spacing: 1px;
+  color: #98a2b3;
+  letter-spacing: 0.8px;
 }
 .menu-item {
   display: flex;
@@ -266,21 +390,21 @@ watch(() => route.path, loadBadges)
   gap: 10px;
   margin: 2px 10px;
   padding: 9px 12px;
-  border-radius: 9px;
+  border-radius: 10px;
   cursor: pointer;
-  color: #cbd5e1;
-  transition: all 0.15s;
+  color: #526075;
+  transition: background 0.15s, color 0.15s;
   white-space: nowrap;
   position: relative;
 }
 .menu-item:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: #fff;
+  background: #f4f6fa;
+  color: #0f172a;
 }
 .menu-item--active {
-  background: linear-gradient(90deg, rgba(79, 110, 247, 0.95), rgba(99, 102, 241, 0.75));
-  color: #fff;
-  box-shadow: 0 4px 12px rgba(59, 91, 219, 0.35);
+  background: var(--boss-primary-soft);
+  color: var(--boss-primary);
+  font-weight: 600;
 }
 .menu-item__icon {
   flex: none;
@@ -293,7 +417,7 @@ watch(() => route.path, loadBadges)
   background: #ef4444;
   color: #fff;
   font-size: 11px;
-  line-height: 16px;
+  line-height: 17px;
   padding: 0 6px;
   border-radius: 9px;
   font-weight: 600;
@@ -303,14 +427,14 @@ watch(() => route.path, loadBadges)
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 12px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 13px 12px;
+  border-top: 1px solid var(--boss-border);
   font-size: 12px;
-  color: #94a3b8;
+  color: #98a2b3;
   cursor: pointer;
 }
 .sidebar__foot:hover {
-  color: #fff;
+  color: #0f172a;
 }
 .main {
   flex: 1;
@@ -319,15 +443,15 @@ watch(() => route.path, loadBadges)
   flex-direction: column;
 }
 .topbar {
-  height: 60px;
+  height: 64px;
   flex: none;
-  background: #fff;
+  background: rgba(255, 255, 255, 0.9);
+  backdrop-filter: blur(8px);
   border-bottom: 1px solid var(--boss-border);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 20px;
-  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
+  padding: 0 28px;
   z-index: 10;
 }
 .topbar__left {
@@ -336,45 +460,57 @@ watch(() => route.path, loadBadges)
   gap: 8px;
 }
 .topbar__title {
-  font-size: 16px;
-  font-weight: 700;
-  color: #111827;
+  font-size: 15px;
+  font-weight: 600;
+  color: #344054;
 }
 .topbar__right {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 .topbar__user {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 4px 10px 4px 4px;
-  border-radius: 20px;
-  background: #f8fafc;
+  gap: 9px;
+  padding: 4px 10px 4px 5px;
+  border-radius: 22px;
+  background: #f8f9fc;
   border: 1px solid var(--boss-border);
+  cursor: pointer;
+  outline: none;
+  transition: border-color 0.15s, background 0.15s;
+}
+.topbar__user:hover {
+  background: #f2f4f9;
+  border-color: #d9e0eb;
 }
 .avatar {
   width: 30px;
   height: 30px;
   border-radius: 50%;
-  background: linear-gradient(135deg, #3b5bdb, #6366f1);
+  background: linear-gradient(135deg, #3b5bd9, #6478e8);
   color: #fff;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-weight: 700;
+  font-weight: 600;
   font-size: 13px;
 }
 .topbar__user-name {
   font-size: 13px;
   font-weight: 600;
-  line-height: 1.2;
+  line-height: 1.25;
+  color: #1d2939;
 }
 .topbar__user-role {
   font-size: 11px;
   color: var(--boss-muted);
   line-height: 1.2;
+}
+.topbar__user-caret {
+  color: #98a2b3;
+  font-size: 12px;
 }
 .content {
   flex: 1;
@@ -387,10 +523,18 @@ watch(() => route.path, loadBadges)
   display: none;
 }
 .mobile-sidebar {
-  background: linear-gradient(180deg, #141e3c 0%, #1b2a55 60%, #1e3a8a 100%);
+  background: #ffffff;
   min-height: 100vh;
   margin: -20px;
-  color: #cbd5e1;
+  color: var(--boss-text-2);
+}
+.pwd-tip {
+  font-size: 12px;
+  color: var(--boss-muted);
+  background: #f7f8fc;
+  border-radius: 9px;
+  padding: 9px 12px;
+  line-height: 1.5;
 }
 @media (max-width: 900px) {
   .sidebar {
@@ -400,6 +544,14 @@ watch(() => route.path, loadBadges)
     display: inline-flex;
   }
   .topbar__user-text {
+    display: none;
+  }
+  .topbar__user {
+    padding: 3px;
+    border: none;
+    background: transparent;
+  }
+  .topbar__user-caret {
     display: none;
   }
   .topbar {

@@ -147,7 +147,8 @@ public class BoardService {
         out.put("pendingApprovals", pendingList);
         out.put("pendingApprovalCount", pendingDecisions);
         out.put("feedbackUnread", feedbackUnread == null ? 0 : feedbackUnread);
-        out.put("feedbackThreads", feedbackData.get("items"));
+        out.put("feedbackThreads", feedbackData.get("total") == null ? 0 : feedbackData.get("total"));
+        out.put("feedbackUnreadItems", feedbackData.get("items"));
         out.put("announcements", announcements);
         out.put("axisRecent", axisService.recent(12));
         out.put("axisSummary", axisService.summary());

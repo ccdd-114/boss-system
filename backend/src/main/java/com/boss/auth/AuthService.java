@@ -3,6 +3,7 @@ package com.boss.auth;
 import com.boss.config.BossProperties;
 import com.boss.common.ApiException;
 import com.boss.common.JsonUtil;
+import com.boss.service.AuditService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -23,6 +24,7 @@ public class AuthService {
 
     private final JdbcTemplate jdbc;
     private final BossProperties props;
+    private final AuditService audit;
 
     private final BCryptPasswordEncoder encoder = new BCryptPasswordEncoder();
 
@@ -98,6 +100,44 @@ public class AuthService {
             return null;
         }
         return userView(rows.get(0));
+    }
+
+    /** 修改当前登录账号密码：校验原密码，更新 BCrypt 哈希，并让其他设备上的会话失效。 */
+    public Map<String, Object> changePassword(String oldPassword, String newPassword, String currentToken) {
+        Map<String, Object> user = AuthContext.require();
+        long userId = JsonUtil.longVal(user.get("id"));
+        if (oldPassword == null || oldPassword.isEmpty()) {
+            throw new ApiException(400, "请输入原密码");
+        }
+        if (newPassword == null || newPassword.isEmpty()) {
+            throw new ApiException(400, "请输入新密码");
+        }
+        if (newPassword.length() < 8 || newPassword.length() > 64) {
+            throw new ApiException(400, "新密码长度需为 8~64 位");
+        }
+        if (!newPassword.matches(".*[A-Za-z].*") || !newPassword.matches(".*\\d.*")) {
+            throw new ApiException(400, "新密码需同时包含字母和数字");
+        }
+        if (newPassword.equals(oldPassword)) {
+            throw new ApiException(400, "新密码不能与原密码相同");
+        }
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT password_hash FROM boss_user WHERE id = ? LIMIT 1", userId);
+        if (rows.isEmpty()) {
+            throw new ApiException(404, "账号不存在");
+        }
+        String hash = rows.get(0).get("password_hash") == null ? "" : String.valueOf(rows.get(0).get("password_hash"));
+        if (!encoder.matches(oldPassword, hash)) {
+            throw new ApiException(400, "原密码不正确");
+        }
+        jdbc.update("UPDATE boss_user SET password_hash = ? WHERE id = ?", encoder.encode(newPassword), userId);
+        if (currentToken != null && !currentToken.isBlank()) {
+            jdbc.update("DELETE FROM boss_session WHERE user_id = ? AND token <> ?", userId, currentToken);
+        } else {
+            jdbc.update("DELETE FROM boss_session WHERE user_id = ?", userId);
+        }
+        audit.log("CHANGE_PASSWORD", "USER", String.valueOf(userId), "修改登录密码");
+        return Map.of("changed", true);
     }
 
     public void logout(String token) {

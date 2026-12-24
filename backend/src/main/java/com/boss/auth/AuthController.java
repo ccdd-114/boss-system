@@ -30,6 +30,13 @@ public class AuthController {
         return ApiResponse.ok(result);
     }
 
+    @PostMapping("/auth/change-password")
+    public Map<String, Object> changePassword(@RequestBody Map<String, Object> body, HttpServletRequest request) {
+        String oldPassword = body.get("oldPassword") == null ? null : String.valueOf(body.get("oldPassword"));
+        String newPassword = body.get("newPassword") == null ? null : String.valueOf(body.get("newPassword"));
+        return ApiResponse.ok(authService.changePassword(oldPassword, newPassword, AuthInterceptor.extractToken(request)));
+    }
+
     @GetMapping("/auth/me")
     public Map<String, Object> me() {
         return ApiResponse.ok(authService.currentUser());

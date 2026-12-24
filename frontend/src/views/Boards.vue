@@ -172,7 +172,7 @@
 
             <!-- 未知类型兜底 -->
             <template v-else>
-              <pre class="raw-json">{{ JSON.stringify(sec.data, null, 2) }}</pre>
+              <div class="empty-box">该模块暂不支持展示</div>
             </template>
           </div>
         </div>

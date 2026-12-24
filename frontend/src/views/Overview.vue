@@ -1,218 +1,163 @@
 <template>
   <div class="page overview">
-    <div class="page-head">
+    <header class="hero">
       <div>
-        <h2 class="page-head__title">经营总览</h2>
-        <p class="page-head__desc">
-          三系统关键经营指标、风险与待办一屏掌握
-          <span v-if="data?.generatedAt" class="muted"> · 数据生成于 {{ fmtTime(data.generatedAt) }}</span>
-        </p>
+        <div class="hero__eyebrow">{{ todayText }}</div>
+        <h1 class="hero__title">{{ greeting }}，{{ displayName }}</h1>
       </div>
-      <div class="flex items-center gap-8">
-        <el-tag v-if="data?.sync" :type="data.sync.lastRunResult === 'SUCCESS' || data.sync.lastRunResult === 'OK' ? 'success' : 'info'" effect="plain">
-          同步：{{ data.sync.running ? '进行中' : data.sync.lastRunResult || '待同步' }}
-          <span v-if="data.sync.lastRunAt"> · {{ fmtTime(data.sync.lastRunAt) }}</span>
-        </el-tag>
-        <el-button type="primary" :loading="loading" :icon="Refresh" @click="load">刷新</el-button>
+      <div class="hero__actions">
+        <div class="sync-chip" :class="{ 'sync-chip--warn': syncProblem }">
+          <span class="sync-chip__dot" />
+          <span>{{ syncText }}</span>
+        </div>
+        <el-button class="refresh-btn" :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
       </div>
-    </div>
+    </header>
 
     <div v-loading="loading && !data" class="overview-body">
       <template v-if="data">
-        <!-- KPI 卡片 -->
-        <div class="kpi-grid">
+        <!-- 核心指标 -->
+        <section class="metric-grid">
           <div
-            v-for="kpi in data.kpis || []"
+            v-for="kpi in primaryKpis"
             :key="kpi.key"
-            class="kpi-card"
-            :class="{ 'kpi-card--clickable': kpi.drill }"
-            :style="{ '--kpi-color': kpiColor(kpi) }"
+            class="metric-card"
+            :class="{
+              'metric-card--clickable': kpi.drill,
+              'metric-card--attention': kpi.key === 'pending_decision_count' && Number(kpi.value) > 0,
+            }"
+            :style="{ '--accent': kpiAccent(kpi) }"
             @click="drillKpi(kpi)"
           >
-            <div class="kpi-card__top">
-              <span class="kpi-card__label">{{ kpi.label }}</span>
-              <span v-if="kpi.systemCode" class="kpi-card__sys" :style="{ background: systemColor(kpi.systemCode) }">
-                {{ systemName(kpi.systemCode) }}
-              </span>
-            </div>
-            <div class="kpi-card__value">
-              <template v-if="kpi.hasData === false || kpi.value === null || kpi.value === undefined">
-                <span class="kpi-card__empty">暂无数据</span>
-              </template>
-              <template v-else>
-                {{ kpi.display || fmtAmount(kpi.value) }}
-                <span v-if="!kpi.display && kpi.unit" class="kpi-card__unit">{{ kpi.unit }}</span>
-              </template>
-            </div>
-            <div class="kpi-card__foot">
-              <span v-if="kpi.target !== undefined && kpi.target !== null" class="muted">
-                目标 {{ fmtAmount(kpi.target) }}
-                <span v-if="kpi.targetRate !== undefined && kpi.targetRate !== null"> · 达成 {{ kpi.targetRate }}%</span>
-              </span>
-              <span v-else-if="kpi.trend !== undefined && kpi.trend !== null" class="muted">趋势 {{ kpi.trend }}</span>
-              <span v-else class="muted">&nbsp;</span>
-              <el-icon v-if="kpi.drill" class="kpi-card__arrow"><ArrowRight /></el-icon>
-            </div>
-            <div v-if="kpi.severity && kpi.severity !== 'NORMAL'" class="kpi-card__sev" :class="'sev-' + kpi.severity">
-              {{ kpi.severity === 'HIGH' ? '高关注' : kpi.severity === 'MEDIUM' ? '需关注' : '提示' }}
-            </div>
-          </div>
-        </div>
-
-        <!-- 三系统卡片 -->
-        <div class="section-title">三系统运行状态</div>
-        <div class="system-grid">
-          <div
-            v-for="sys in enabledSystems"
-            :key="sys.systemCode"
-            class="card system-card"
-            :style="{ '--sys-color': sys.color || systemColor(sys.systemCode) }"
-            @click="goBoard(sys.systemCode)"
-          >
-            <div class="system-card__head">
-              <div class="system-card__ident">
-                <div class="system-card__dot" />
-                <div>
-                  <div class="system-card__name">{{ sys.systemName || systemName(sys.systemCode) }}</div>
-                  <div class="muted">{{ sys.description || sys.shortName || '' }}</div>
-                </div>
+            <div class="metric-card__top">
+              <div class="metric-card__label">
+                {{ kpi.label }}
+                <span v-if="kpi.systemCode" class="metric-card__src">{{ systemLabel(kpi.systemCode) }}</span>
               </div>
-              <el-tag size="small" :type="healthType(sys)" effect="light">
-                {{ healthText(sys) }}
-              </el-tag>
-            </div>
-            <div class="system-card__body">
-              <div v-if="(sys.kpiHighlights || []).length" class="system-card__kpis">
-                <div v-for="(h, i) in sys.kpiHighlights || []" :key="i" class="mini-kpi">
-                  <div class="mini-kpi__value">{{ h.display ?? h.value ?? '—' }}</div>
-                  <div class="mini-kpi__label">{{ h.label }}</div>
-                </div>
+              <div class="metric-card__icon">
+                <el-icon :size="18"><component :is="kpiIcon(kpi.key)" /></el-icon>
               </div>
-              <div v-else class="muted" style="padding: 10px 0">暂无看板指标，点击进入系统看板查看</div>
             </div>
-            <div class="system-card__foot">
-              <span class="muted">数据时间：{{ fmtTime(sys.dataAsOf) }}</span>
-              <span class="link">进入看板 <el-icon><ArrowRight /></el-icon></span>
-            </div>
+            <div class="metric-card__value">{{ kpiValue(kpi) }}</div>
+            <div class="metric-card__sub">{{ kpiSub(kpi) }}</div>
           </div>
-        </div>
+        </section>
 
-        <!-- 风险 + 待审批 -->
-        <div class="two-col">
-          <div class="card">
-            <div class="card__title">
-              <span>风险预警 <el-tag v-if="data.riskTotal" size="small" type="danger" round>{{ data.riskTotal }}</el-tag></span>
-              <el-button text size="small" type="primary" @click="router.push('/axis')">查看业务轴</el-button>
+        <div class="dashboard-grid">
+          <!-- 待我处理 -->
+          <section class="card action-card">
+            <div class="card-head">
+              <div>
+                <h3>待我处理</h3>
+                <p class="card-sub">需要您决策或回复的事项</p>
+              </div>
+              <el-button text type="primary" @click="router.push('/approvals')">
+                全部审批 <el-icon class="link-arrow"><ArrowRight /></el-icon>
+              </el-button>
             </div>
-            <div v-if="!(data.risks || []).length" class="empty-box">暂无风险预警</div>
-            <div v-for="(r, i) in data.risks || []" :key="i" class="risk-row">
-              <span class="risk-dot" :style="{ background: severityColor(r.level) }" />
-              <div class="risk-main">
-                <div class="risk-title">
-                  {{ r.title }}
-                  <el-tag size="small" effect="plain" :color="systemColor(r.sourceSystem)" style="color: #fff; border: none">
+            <div v-if="!actionItems.length" class="empty-state">
+              <el-icon :size="26" color="#12b76a"><CircleCheckFilled /></el-icon>
+              <span>当前没有待处理事项</span>
+            </div>
+            <div v-else class="action-list">
+              <div v-for="item in actionItems" :key="item.key" class="action-item" @click="router.push(item.path)">
+                <span class="action-tag" :class="'action-tag--' + item.kind">{{ item.kindLabel }}</span>
+                <div class="action-main">
+                  <div class="action-title">{{ item.title }}</div>
+                  <div class="action-meta">{{ item.meta }}</div>
+                </div>
+                <el-icon class="row-arrow"><ArrowRight /></el-icon>
+              </div>
+            </div>
+          </section>
+
+          <!-- 三系统状态 -->
+          <section class="card systems-card">
+            <div class="card-head">
+              <h3>三系统状态</h3>
+              <el-button text type="primary" @click="router.push('/boards')">
+                系统看板 <el-icon class="link-arrow"><ArrowRight /></el-icon>
+              </el-button>
+            </div>
+            <div class="system-list">
+              <div v-for="sys in enabledSystems" :key="sys.systemCode" class="system-row" @click="goBoard(sys.systemCode)">
+                <span class="system-dot" :style="{ background: sys.color || systemColor(sys.systemCode) }" />
+                <span class="system-name">{{ sys.systemName || systemName(sys.systemCode) }}</span>
+                <span class="system-status" :class="{ 'system-status--down': !isHealthy(sys) }">{{ healthText(sys) }}</span>
+                <el-icon class="row-arrow"><ArrowRight /></el-icon>
+              </div>
+              <div v-if="!enabledSystems.length" class="empty-inline">暂无接入系统</div>
+            </div>
+            <div class="quick-stats">
+              <button class="quick-stat" @click="router.push('/feedback')">
+                <span class="quick-stat__num" :class="{ alert: (data.feedbackUnread || 0) > 0 }">{{ data.feedbackUnread ?? 0 }}</span>
+                <span class="quick-stat__label">未读留言</span>
+              </button>
+              <button class="quick-stat" @click="router.push('/dispatches')">
+                <span class="quick-stat__num">{{ data.dispatchOpen ?? 0 }}</span>
+                <span class="quick-stat__label">进行中督办</span>
+              </button>
+            </div>
+          </section>
+
+          <!-- 重点关注 -->
+          <section class="card risk-card">
+            <div class="card-head">
+              <div class="card-head__title">
+                <h3>重点关注</h3>
+                <span v-if="(data.riskTotal || 0) > 0" class="count-chip">{{ data.riskTotal }}</span>
+              </div>
+              <el-button text type="primary" @click="router.push('/axis')">
+                全部风险 <el-icon class="link-arrow"><ArrowRight /></el-icon>
+              </el-button>
+            </div>
+            <div v-if="!riskList.length" class="empty-state">
+              <el-icon :size="26" color="#12b76a"><CircleCheckFilled /></el-icon>
+              <span>暂无风险预警，经营状态良好</span>
+            </div>
+            <div v-else class="risk-list">
+              <div v-for="(r, i) in riskList" :key="i" class="risk-row" @click="router.push('/axis')">
+                <span class="risk-dot" :style="{ background: severityColor(r.level) }" />
+                <div class="risk-main">
+                  <div class="risk-title">{{ r.title }}</div>
+                  <div class="risk-meta">
                     {{ systemName(r.sourceSystem) }}
-                  </el-tag>
-                </div>
-                <div class="muted risk-desc">{{ r.detail }}</div>
-                <div class="muted risk-meta">
-                  <span v-if="r.owner">负责人：{{ r.owner }}</span>
-                  <span v-if="r.since"> · {{ fmtTime(r.since) }}</span>
-                </div>
-              </div>
-              <el-tag size="small" :type="r.level === 'HIGH' ? 'danger' : r.level === 'MEDIUM' ? 'warning' : 'info'">
-                {{ severityLabel(r.level) }}
-              </el-tag>
-            </div>
-          </div>
-
-          <div class="card">
-            <div class="card__title">
-              <span>待审批 <el-tag v-if="data.pendingApprovalCount" size="small" type="warning" round>{{ data.pendingApprovalCount }}</el-tag></span>
-              <el-button text size="small" type="primary" @click="router.push('/approvals')">全部审批</el-button>
-            </div>
-            <div v-if="!(data.pendingApprovals || []).length" class="empty-box">暂无待审批事项</div>
-            <div v-for="a in data.pendingApprovals || []" :key="a.key" class="pending-row" @click="router.push('/approvals')">
-              <div class="pending-row__main">
-                <div class="pending-row__title">{{ a.title || a.summary }}</div>
-                <div class="muted">{{ a.applicantName }} · {{ a.applicantRole || '' }} · {{ fmtTime(a.createdAt) }}</div>
-              </div>
-              <el-tag size="small" effect="plain">{{ approvalTypeLabel(a.type) }}</el-tag>
-            </div>
-          </div>
-        </div>
-
-        <!-- 业务轴 + 公告/反馈/督办 -->
-        <div class="two-col">
-          <div class="card">
-            <div class="card__title">
-              <span>业务全轴动态</span>
-              <div class="axis-summary">
-                <span class="muted">共 {{ data.axisSummary?.total ?? 0 }} 条</span>
-                <span class="muted">已关联 {{ data.axisSummary?.linked ?? 0 }}</span>
-                <span class="muted">待关联 {{ data.axisSummary?.unlinked ?? 0 }}</span>
-                <el-button text size="small" type="primary" @click="router.push('/axis')">进入全轴</el-button>
-              </div>
-            </div>
-            <div v-if="!(data.axisRecent || []).length" class="empty-box">暂无业务事件</div>
-            <div class="axis-list">
-              <div v-for="ev in data.axisRecent || []" :key="ev.id" class="axis-item">
-                <span class="axis-lane" :style="{ background: systemColor(ev.sourceSystem) }">{{ laneLabel(ev.lane) }}</span>
-                <div class="axis-item__main">
-                  <div class="axis-item__title">
-                    {{ ev.title }}
-                    <span v-if="ev.bizName" class="muted"> · {{ ev.bizName }}</span>
+                    <template v-if="r.owner"> · {{ r.owner }}</template>
+                    <template v-if="r.since"> · {{ fmtTime(r.since) }}</template>
                   </div>
-                  <div class="muted">{{ ev.summary }}</div>
                 </div>
-                <div class="muted axis-item__time">{{ fmtTime(ev.occurredAt) }}</div>
+                <span class="risk-level" :class="'risk-level--' + String(r.level || 'LOW').toLowerCase()">
+                  {{ severityLabel(r.level) }}
+                </span>
               </div>
             </div>
-          </div>
+          </section>
 
-          <div class="side-col">
-            <div class="card">
-              <div class="card__title">
-                <span>最新公告</span>
-                <el-button text size="small" type="primary" @click="router.push('/announcements')">公告中心</el-button>
-              </div>
-              <div v-if="!(data.announcements || []).length" class="empty-box">暂无公告</div>
-              <div v-for="ann in data.announcements || []" :key="ann.id" class="ann-row" @click="router.push('/announcements')">
-                <el-tag size="small" :type="announcementCategoryType(ann.category)" effect="plain">
-                  {{ announcementCategoryLabel(ann.category) }}
-                </el-tag>
-                <span class="ann-row__title">{{ ann.title }}</span>
-                <span class="muted">{{ fmtDate(ann.publishedAt || ann.createdAt) }}</span>
+          <!-- 最新公告 -->
+          <section class="card notice-card">
+            <div class="card-head">
+              <h3>最新公告</h3>
+              <el-button text type="primary" @click="router.push('/announcements')">
+                公告中心 <el-icon class="link-arrow"><ArrowRight /></el-icon>
+              </el-button>
+            </div>
+            <div v-if="!noticeList.length" class="empty-state">
+              <span>暂无公告</span>
+            </div>
+            <div v-else class="notice-list">
+              <div v-for="ann in noticeList" :key="ann.id" class="notice-row" @click="router.push('/announcements')">
+                <span class="notice-title">{{ ann.title }}</span>
+                <span class="notice-date">{{ fmtDate(ann.publishedAt || ann.createdAt) }}</span>
               </div>
             </div>
-
-            <div class="card">
-              <div class="card__title">
-                <span>待办速览</span>
-              </div>
-              <div class="todo-grid">
-                <div class="todo-tile" @click="router.push('/feedback')">
-                  <div class="todo-tile__num" :class="{ alert: (data.feedbackUnread || 0) > 0 }">{{ data.feedbackUnread ?? 0 }}</div>
-                  <div class="todo-tile__label">未读留言</div>
-                </div>
-                <div class="todo-tile" @click="router.push('/feedback')">
-                  <div class="todo-tile__num">{{ data.feedbackThreads ?? 0 }}</div>
-                  <div class="todo-tile__label">留言线程</div>
-                </div>
-                <div class="todo-tile" @click="router.push('/dispatches')">
-                  <div class="todo-tile__num">{{ data.dispatchOpen ?? 0 }}</div>
-                  <div class="todo-tile__label">进行中督办</div>
-                </div>
-                <div class="todo-tile" @click="router.push('/approvals')">
-                  <div class="todo-tile__num" :class="{ alert: (data.pendingApprovalCount || 0) > 0 }">{{ data.pendingApprovalCount ?? 0 }}</div>
-                  <div class="todo-tile__label">待审批</div>
-                </div>
-              </div>
-            </div>
-          </div>
+          </section>
         </div>
       </template>
-      <el-empty v-else-if="!loading" description="暂无数据" />
+      <div v-else-if="!loading" class="load-empty">
+        <el-empty description="暂无数据">
+          <el-button type="primary" @click="load">重新加载</el-button>
+        </el-empty>
+      </div>
     </div>
   </div>
 </template>
@@ -221,8 +166,17 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { Refresh, ArrowRight } from '@element-plus/icons-vue'
+import {
+  Refresh,
+  ArrowRight,
+  CircleCheckFilled,
+  Money,
+  Wallet,
+  FolderOpened,
+  Stamp,
+} from '@element-plus/icons-vue'
 import { get } from '@/api/http'
+import { useAuthStore } from '@/store/auth'
 import {
   fmtAmount,
   fmtTime,
@@ -231,15 +185,116 @@ import {
   systemName,
   severityColor,
   severityLabel,
-  announcementCategoryLabel,
-  announcementCategoryType,
 } from '@/utils/format'
 
+interface ActionItem {
+  key: string
+  kind: 'approval' | 'feedback'
+  kindLabel: string
+  title: string
+  meta: string
+  path: string
+}
+
 const router = useRouter()
+const auth = useAuthStore()
 const loading = ref(false)
 const data = ref<any>(null)
 
-const enabledSystems = computed(() => (data.value?.systems || []).filter((s: any) => s.enabled !== 0 && s.enabled !== false && !['FIN', 'HR', 'SCM', 'MES', 'CS', 'OA'].includes(String(s.systemCode || '').toUpperCase())))
+const displayName = computed(() => auth.user?.nickname || auth.user?.username || '总经理')
+const greeting = computed(() => {
+  const hour = new Date().getHours()
+  if (hour < 6) return '夜深了'
+  if (hour < 12) return '上午好'
+  if (hour < 18) return '下午好'
+  return '晚上好'
+})
+const todayText = computed(() =>
+  new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' }).format(new Date()),
+)
+
+const PRIMARY_KEYS = ['month_signed_amount', 'month_received_amount', 'active_project_count', 'pending_decision_count']
+const KPI_ICONS: Record<string, any> = {
+  month_signed_amount: Money,
+  month_received_amount: Wallet,
+  active_project_count: FolderOpened,
+  pending_decision_count: Stamp,
+}
+const KPI_ACCENTS: Record<string, string> = {
+  month_signed_amount: '#3155d9',
+  month_received_amount: '#0e9384',
+  active_project_count: '#7a5af8',
+  pending_decision_count: '#d97706',
+}
+
+const primaryKpis = computed(() => {
+  const all = data.value?.kpis || []
+  const byKey = new Map<string, any>(all.map((k: any) => [k.key, k]))
+  return PRIMARY_KEYS.map((key) => byKey.get(key)).filter(Boolean)
+})
+
+const enabledSystems = computed(() => {
+  const list = data.value?.systems || []
+  const picked = list.filter((s: any) => ['CRM', 'TECH', 'EPC'].includes(String(s.systemCode || '').toUpperCase()))
+  return picked
+})
+
+const riskList = computed(() => (data.value?.risks || []).slice(0, 4))
+const noticeList = computed(() => (data.value?.announcements || []).slice(0, 4))
+
+const unreadFeedback = computed(() => {
+  const items = data.value?.feedbackUnreadItems
+  if (Array.isArray(items)) return items
+  return Array.isArray(data.value?.feedbackThreads) ? data.value.feedbackThreads : []
+})
+
+const actionItems = computed<ActionItem[]>(() => {
+  const items: ActionItem[] = []
+  const approvals = data.value?.pendingApprovals || []
+  for (const a of approvals.slice(0, 3)) {
+    if (items.length >= 4) break
+    items.push({
+      key: a.key || `approval-${items.length}`,
+      kind: 'approval',
+      kindLabel: approvalKindLabel(a.type),
+      title: cleanTitle(a.title || a.summary || '待审批事项'),
+      meta: [a.applicantName, fmtTime(a.createdAt)].filter(Boolean).join(' · ') || '待处理',
+      path: '/approvals',
+    })
+  }
+  for (const f of unreadFeedback.value) {
+    if (items.length >= 4) break
+    items.push({
+      key: `feedback-${f.id}`,
+      kind: 'feedback',
+      kindLabel: '留言',
+      title: f.title || '未读留言',
+      meta: [systemName(f.sourceSystem), f.targetName, fmtTime(f.lastMessageAt || f.createdAt)]
+        .filter(Boolean)
+        .join(' · '),
+      path: '/feedback',
+    })
+  }
+  return items
+})
+
+const syncProblem = computed(() => {
+  const s = data.value?.sync
+  if (!s || !s.lastRunResult) return false
+  return !['SUCCESS', 'OK'].includes(String(s.lastRunResult).toUpperCase())
+})
+
+const syncText = computed(() => {
+  const d = data.value
+  const s = d?.sync
+  if (!d) return '正在加载'
+  if (s?.running) return '正在同步数据…'
+  if (s?.lastRunAt) {
+    if (syncProblem.value) return `同步异常 · ${fmtTime(s.lastRunAt)}`
+    return `数据已同步 · ${fmtTime(s.lastRunAt)}`
+  }
+  return `数据更新于 ${fmtTime(d.generatedAt)}`
+})
 
 async function load() {
   loading.value = true
@@ -252,11 +307,39 @@ async function load() {
   }
 }
 
-function kpiColor(kpi: any) {
-  if (kpi.severity === 'HIGH') return '#ef4444'
-  if (kpi.severity === 'MEDIUM') return '#f59e0b'
-  if (kpi.systemCode) return systemColor(kpi.systemCode)
-  return '#3b5bdb'
+function kpiIcon(key: string) {
+  return KPI_ICONS[key] || Stamp
+}
+
+function kpiAccent(kpi: any) {
+  if (kpi.key === 'pending_decision_count' && Number(kpi.value) > 0) return '#d97706'
+  return KPI_ACCENTS[kpi.key] || systemColor(kpi.systemCode)
+}
+
+function kpiValue(kpi: any) {
+  if (kpi.hasData === false || kpi.value === null || kpi.value === undefined) return '—'
+  return kpi.display || fmtAmount(kpi.value)
+}
+
+function kpiSub(kpi: any) {
+  if (kpi.hasData === false) return '暂无数据'
+  if (kpi.target !== undefined && kpi.target !== null) {
+    const rate = kpi.targetRate !== undefined && kpi.targetRate !== null ? ` · 达成 ${kpi.targetRate}%` : ''
+    return `目标 ${fmtAmount(kpi.target)}${rate}`
+  }
+  if (kpi.trend !== undefined && kpi.trend !== null) return `趋势 ${kpi.trend}`
+  switch (kpi.key) {
+    case 'month_signed_amount':
+      return '本月累计签约'
+    case 'month_received_amount':
+      return '本月累计回款'
+    case 'active_project_count':
+      return 'EPC 在手项目'
+    case 'pending_decision_count':
+      return Number(kpi.value) > 0 ? '需要您处理' : '暂无待审批事项'
+    default:
+      return ''
+  }
 }
 
 function drillKpi(kpi: any) {
@@ -286,38 +369,35 @@ function goBoard(code: string) {
   router.push({ path: '/boards', query: { system: code } })
 }
 
+function systemLabel(code?: string) {
+  if (code === 'CRM') return 'CRM'
+  if (code === 'TECH') return 'TECH'
+  if (code === 'EPC') return 'EPC'
+  return code || ''
+}
+
+function isHealthy(sys: any) {
+  const h = sys.health
+  const status = typeof h === 'string' ? h : h?.status || sys.healthStatus
+  if (!status) return true
+  return ['UP', 'OK', 'HEALTHY'].includes(String(status).toUpperCase())
+}
+
 function healthText(sys: any) {
   const h = sys.health
   const status = typeof h === 'string' ? h : h?.status || sys.healthStatus
   if (!status) return '未检测'
-  const up = ['UP', 'OK', 'HEALTHY'].includes(String(status).toUpperCase())
-  return up ? '运行正常' : String(status)
+  return isHealthy(sys) ? '运行正常' : String(status)
 }
 
-function healthType(sys: any) {
-  const h = sys.health
-  const status = typeof h === 'string' ? h : h?.status || sys.healthStatus
-  if (!status) return 'info'
-  return ['UP', 'OK', 'HEALTHY'].includes(String(status).toUpperCase()) ? 'success' : 'danger'
+function approvalKindLabel(type?: string) {
+  if (type === 'ANNOUNCEMENT') return '公告'
+  if (type === 'MANAGER_TRAVEL') return '出差'
+  return '审批'
 }
 
-function laneLabel(lane?: string) {
-  switch (lane) {
-    case 'SALES':
-      return '销售'
-    case 'TECH':
-      return '技术'
-    case 'EPC':
-      return '工程'
-    default:
-      return lane || '业务'
-  }
-}
-
-function approvalTypeLabel(type?: string) {
-  if (type === 'ANNOUNCEMENT') return '公告审核'
-  if (type === 'MANAGER_TRAVEL') return '出差审批'
-  return type || '审批'
+function cleanTitle(title: string) {
+  return String(title || '').replace(/^公告待审批：/, '')
 }
 
 function onRefresh() {
@@ -339,232 +419,366 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.overview-body {
-  min-height: 200px;
+.overview {
+  padding-top: 28px;
 }
-.kpi-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-  gap: 14px;
-  margin-bottom: 6px;
-}
-.kpi-card {
-  position: relative;
-  background: #fff;
-  border-radius: var(--boss-radius);
-  padding: 16px 18px;
-  border: 1px solid rgba(229, 231, 235, 0.8);
-  box-shadow: var(--boss-shadow);
-  overflow: hidden;
-  transition: transform 0.15s, box-shadow 0.15s;
-}
-.kpi-card::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 4px;
-  background: var(--kpi-color, #3b5bdb);
-}
-.kpi-card--clickable {
-  cursor: pointer;
-}
-.kpi-card--clickable:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 8px 20px rgba(31, 41, 55, 0.1);
-}
-.kpi-card__top {
+.hero {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 8px;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 24px;
 }
-.kpi-card__label {
+.hero__eyebrow {
   font-size: 13px;
   color: var(--boss-muted);
-  font-weight: 500;
+  margin-bottom: 7px;
 }
-.kpi-card__sys {
-  font-size: 10px;
-  color: #fff;
-  padding: 1px 6px;
-  border-radius: 6px;
-  white-space: nowrap;
-}
-.kpi-card__value {
+.hero__title {
+  margin: 0;
   font-size: 26px;
-  font-weight: 800;
-  color: #111827;
-  line-height: 1.2;
-  letter-spacing: -0.5px;
-}
-.kpi-card__unit {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--boss-muted);
-  margin-left: 2px;
-}
-.kpi-card__empty {
-  font-size: 18px;
-  color: #9ca3af;
-  font-weight: 500;
-}
-.kpi-card__foot {
-  margin-top: 8px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 18px;
-}
-.kpi-card__arrow {
-  color: var(--boss-muted);
-}
-.kpi-card__sev {
-  position: absolute;
-  top: 0;
-  right: 0;
-  font-size: 10px;
-  padding: 2px 8px;
-  border-bottom-left-radius: 8px;
-  color: #fff;
-}
-.sev-HIGH {
-  background: #ef4444;
-}
-.sev-MEDIUM {
-  background: #f59e0b;
-}
-.sev-LOW,
-.sev-INFO {
-  background: #3b82f6;
-}
-.section-title {
-  font-size: 15px;
+  line-height: 1.25;
   font-weight: 700;
-  margin: 22px 0 12px;
-  color: #111827;
+  letter-spacing: -0.4px;
+  color: #0f172a;
 }
-.system-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-  gap: 14px;
-}
-.system-card {
-  cursor: pointer;
-  transition: transform 0.15s, box-shadow 0.15s;
-  border-top: 3px solid var(--sys-color, #3b5bdb);
-  padding: 16px 18px;
-}
-.system-card:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 10px 24px rgba(31, 41, 55, 0.1);
-}
-.system-card__head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 12px;
-}
-.system-card__ident {
+.hero__actions {
   display: flex;
   align-items: center;
   gap: 10px;
+  flex-wrap: wrap;
 }
-.system-card__dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: var(--sys-color, #3b5bdb);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--sys-color, #3b5bdb) 18%, transparent);
-  flex: none;
-}
-.system-card__name {
-  font-size: 15px;
-  font-weight: 700;
-  margin-bottom: 2px;
-}
-.system-card__kpis {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(88px, 1fr));
-  gap: 8px;
-}
-.mini-kpi {
-  background: #f8fafc;
-  border-radius: 10px;
-  padding: 9px 8px;
-  text-align: center;
-  border: 1px solid #eef2f7;
-}
-.mini-kpi__value {
-  font-size: 17px;
-  font-weight: 800;
-  color: #111827;
-  line-height: 1.2;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.mini-kpi__label {
-  font-size: 11px;
-  color: var(--boss-muted);
-  margin-top: 3px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.system-card__foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-top: 12px;
-  padding-top: 10px;
-  border-top: 1px dashed var(--boss-border);
-}
-.link {
-  color: var(--boss-primary);
-  font-size: 13px;
+.sync-chip {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  font-weight: 600;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid var(--boss-border);
+  color: #667085;
+  font-size: 12.5px;
+  line-height: 1;
 }
-.two-col {
+.sync-chip__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #12b76a;
+  box-shadow: 0 0 0 3px rgba(18, 183, 106, 0.14);
+}
+.sync-chip--warn .sync-chip__dot {
+  background: #f79009;
+  box-shadow: 0 0 0 3px rgba(247, 144, 9, 0.16);
+}
+.refresh-btn {
+  background: #fff;
+  border-color: var(--boss-border);
+  color: #344054;
+}
+.overview-body {
+  min-height: 320px;
+}
+.metric-grid {
   display: grid;
-  grid-template-columns: 1.35fr 1fr;
-  gap: 14px;
-  margin-top: 16px;
-  align-items: start;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 18px;
 }
-.side-col {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
+.metric-card {
+  --accent: #3155d9;
+  position: relative;
+  background: #fff;
+  border: 1px solid var(--boss-border);
+  border-radius: var(--boss-radius);
+  box-shadow: var(--boss-shadow);
+  padding: 18px 20px 17px;
+  overflow: hidden;
+  transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
 }
-.empty-box {
-  padding: 26px 0;
-  text-align: center;
-  color: #9ca3af;
-  font-size: 13px;
+.metric-card--clickable {
+  cursor: pointer;
 }
-.risk-row {
+.metric-card--clickable:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.08);
+  border-color: #d8e0ee;
+}
+.metric-card--attention {
+  background: linear-gradient(180deg, #fffbf5 0%, #ffffff 100%);
+  border-color: #fbe3be;
+}
+.metric-card__top {
   display: flex;
   align-items: flex-start;
+  justify-content: space-between;
   gap: 10px;
-  padding: 10px 0;
-  border-bottom: 1px solid #f1f5f9;
 }
-.risk-row:last-child {
+.metric-card__label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #667085;
+  min-height: 34px;
+}
+.metric-card__src {
+  font-size: 10px;
+  color: #98a2b3;
+  background: #f4f6fa;
+  padding: 2px 6px;
+  border-radius: 6px;
+  letter-spacing: 0.3px;
+}
+.metric-card__icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--accent) 10%, #ffffff);
+  color: var(--accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.metric-card__value {
+  font-size: 32px;
+  line-height: 1.15;
+  font-weight: 700;
+  letter-spacing: -1px;
+  color: #101828;
+  margin: 12px 0 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.metric-card__sub {
+  font-size: 12.5px;
+  color: #8792a5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dashboard-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+.dashboard-grid > .card {
+  min-height: 260px;
+}
+.card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.card-head__title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.card-head h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: #101828;
+}
+.card-sub {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: #8a95a6;
+}
+.card-head .el-button {
+  padding: 4px 0;
+  height: auto;
+  font-size: 13px;
+}
+.link-arrow {
+  margin-left: 2px;
+  font-size: 12px;
+}
+.action-list,
+.risk-list,
+.notice-list {
+  display: flex;
+  flex-direction: column;
+}
+.action-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 10px;
+  margin: 0 -10px;
+  border-bottom: 1px solid #f1f4f9;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.action-item:last-child,
+.risk-row:last-child,
+.notice-row:last-child {
   border-bottom: none;
-  padding-bottom: 0;
 }
-.risk-dot {
+.action-item:hover {
+  background: #f8f9fc;
+}
+.action-item:hover .action-title {
+  color: var(--boss-primary);
+}
+.action-tag {
+  flex: none;
+  min-width: 42px;
+  text-align: center;
+  padding: 4px 8px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.action-tag--approval {
+  background: #fff4e5;
+  color: #b54708;
+}
+.action-tag--feedback {
+  background: #eef2ff;
+  color: #3155d9;
+}
+.action-main {
+  flex: 1;
+  min-width: 0;
+}
+.action-title,
+.risk-title,
+.notice-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #1d2939;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: color 0.15s;
+}
+.action-meta,
+.risk-meta {
+  margin-top: 3px;
+  font-size: 12px;
+  color: #8a95a6;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.row-arrow {
+  flex: none;
+  color: #c4ccd8;
+  font-size: 13px;
+}
+.system-list {
+  display: flex;
+  flex-direction: column;
+}
+.system-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 10px;
+  margin: 0 -10px;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.system-row:hover {
+  background: #f8f9fc;
+}
+.system-dot {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  margin-top: 6px;
+  flex: none;
+}
+.system-name {
+  flex: 1;
+  font-size: 14px;
+  font-weight: 600;
+  color: #1d2939;
+}
+.system-status {
+  font-size: 12px;
+  color: #12a150;
+}
+.system-status--down {
+  color: #d92d20;
+}
+.empty-inline {
+  padding: 14px 0;
+  color: #98a2b3;
+  font-size: 13px;
+}
+.quick-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid #f1f4f9;
+}
+.quick-stat {
+  appearance: none;
+  border: 1px solid #eef1f6;
+  background: #f8f9fc;
+  border-radius: 12px;
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s, background 0.15s;
+}
+.quick-stat:hover {
+  border-color: #cfd9ee;
+  background: #f4f6fc;
+}
+.quick-stat__num {
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: #101828;
+}
+.quick-stat__num.alert {
+  color: #d97706;
+}
+.quick-stat__label {
+  font-size: 12px;
+  color: #7b8799;
+}
+.risk-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 6px;
+  margin: 0 -6px;
+  border-bottom: 1px solid #f1f4f9;
+  border-radius: 9px;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.risk-row:hover {
+  background: #f8f9fc;
+}
+.risk-row:hover .risk-title {
+  color: var(--boss-primary);
+}
+.risk-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
   flex: none;
 }
 .risk-main {
@@ -572,138 +786,139 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 .risk-title {
-  font-size: 14px;
+  font-size: 13.5px;
+}
+.risk-level {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 11px;
   font-weight: 600;
-  color: #1f2937;
-  margin-bottom: 3px;
-  display: flex;
+  line-height: 1.45;
+}
+.risk-level--high,
+.risk-level--critical {
+  background: #fef3f2;
+  color: #b42318;
+}
+.risk-level--medium {
+  background: #fffaeb;
+  color: #b54708;
+}
+.risk-level--low,
+.risk-level--info {
+  background: #eff8ff;
+  color: #175cd3;
+}
+.count-chip {
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
+  justify-content: center;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: #fef3f2;
+  color: #b42318;
+  font-size: 12px;
+  font-weight: 700;
 }
-.risk-desc {
-  line-height: 1.5;
-  word-break: break-word;
-}
-.risk-meta {
-  margin-top: 3px;
-}
-.pending-row {
+.notice-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 10px 8px;
-  border-radius: 8px;
-  cursor: pointer;
-  border-bottom: 1px solid #f1f5f9;
-}
-.pending-row:hover {
-  background: #f8fafc;
-}
-.pending-row:last-child {
-  border-bottom: none;
-}
-.pending-row__title {
-  font-size: 14px;
-  font-weight: 600;
-  margin-bottom: 3px;
-}
-.axis-summary {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 12px;
-  font-weight: 400;
-}
-.axis-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 9px 0;
-  border-bottom: 1px solid #f1f5f9;
-}
-.axis-item:last-child {
-  border-bottom: none;
-}
-.axis-lane {
-  color: #fff;
-  font-size: 11px;
-  padding: 2px 7px;
-  border-radius: 6px;
-  flex: none;
-  margin-top: 1px;
-}
-.axis-item__main {
-  flex: 1;
-  min-width: 0;
-}
-.axis-item__title {
-  font-size: 13.5px;
-  font-weight: 600;
-  margin-bottom: 2px;
-}
-.axis-item__time {
-  white-space: nowrap;
-  flex: none;
-  font-size: 12px;
-}
-.ann-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 0;
-  border-bottom: 1px solid #f1f5f9;
+  gap: 14px;
+  padding: 13px 4px;
+  border-bottom: 1px solid #f1f4f9;
   cursor: pointer;
 }
-.ann-row:last-child {
-  border-bottom: none;
-}
-.ann-row:hover .ann-row__title {
+.notice-row:hover .notice-title {
   color: var(--boss-primary);
 }
-.ann-row__title {
+.notice-title {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: 13.5px;
+  font-weight: 500;
 }
-.todo-grid {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 10px;
-}
-.todo-tile {
-  background: #f8fafc;
-  border: 1px solid #eef2f7;
-  border-radius: 10px;
-  padding: 12px;
-  text-align: center;
-  cursor: pointer;
-  transition: all 0.15s;
-}
-.todo-tile:hover {
-  border-color: #c7d2fe;
-  background: #f5f7ff;
-}
-.todo-tile__num {
-  font-size: 22px;
-  font-weight: 800;
-  color: #111827;
-}
-.todo-tile__num.alert {
-  color: #ef4444;
-}
-.todo-tile__label {
+.notice-date {
+  flex: none;
   font-size: 12px;
-  color: var(--boss-muted);
-  margin-top: 2px;
+  color: #98a2b3;
 }
-@media (max-width: 1100px) {
-  .two-col {
-    grid-template-columns: 1fr;
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 170px;
+  color: #98a2b3;
+  font-size: 13px;
+}
+.load-empty {
+  padding: 40px 0;
+}
+@media (max-width: 1180px) {
+  .metric-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .dashboard-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dashboard-grid > .card {
+    min-height: 0;
+  }
+}
+@media (max-width: 640px) {
+  .overview {
+    padding-top: 18px;
+  }
+  .hero {
+    align-items: flex-start;
+    margin-bottom: 18px;
+  }
+  .hero__title {
+    font-size: 22px;
+  }
+  .hero__actions {
+    width: 100%;
+  }
+  .sync-chip {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .metric-grid {
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  .metric-card {
+    padding: 14px;
+    border-radius: 14px;
+  }
+  .metric-card__label {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+    min-height: 0;
+  }
+  .metric-card__icon {
+    width: 30px;
+    height: 30px;
+    border-radius: 9px;
+  }
+  .metric-card__value {
+    font-size: 24px;
+    margin: 10px 0 6px;
+  }
+  .metric-card__sub {
+    font-size: 11.5px;
+  }
+  .dashboard-grid {
+    gap: 14px;
   }
 }
 </style>
