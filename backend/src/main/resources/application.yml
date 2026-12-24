@@ -1,0 +1,66 @@
+server:
+  port: ${BOSS_SERVER_PORT:8093}
+  address: ${BOSS_SERVER_ADDRESS:0.0.0.0}
+  servlet:
+    encoding:
+      charset: UTF-8
+      force: true
+
+spring:
+  application:
+    name: boss-backend
+  datasource:
+    url: ${BOSS_DB_URL:jdbc:mysql://127.0.0.1:3306/boss_system?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false}
+    username: ${BOSS_DB_USERNAME:root}
+    password: ${BOSS_DB_PASSWORD:}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      maximum-pool-size: 12
+      minimum-idle: 2
+      connection-timeout: 10000
+  flyway:
+    enabled: true
+    baseline-on-migrate: true
+    locations: classpath:db/migration
+    encoding: UTF-8
+  servlet:
+    multipart:
+      max-file-size: 20MB
+      max-request-size: 40MB
+  jackson:
+    time-zone: Asia/Shanghai
+    serialization:
+      write-dates-as-timestamps: false
+
+boss:
+  upload-dir: ${BOSS_UPLOAD_DIR:./uploads}
+  sync-enabled: ${BOSS_SYNC_ENABLED:true}
+  sync-interval-ms: ${BOSS_SYNC_INTERVAL_MS:60000}
+  session-days: 7
+  init:
+    boss-password: ${BOSS_INIT_BOSS_PASSWORD:}
+    admin-password: ${BOSS_INIT_ADMIN_PASSWORD:}
+  integration:
+    crm:
+      base-url: ${BOSS_INTEGRATION_CRM_BASE_URL:http://127.0.0.1:8082/admin-api}
+      secret: ${BOSS_INTEGRATION_SECRET_BOSS_TO_CRM:}
+    tech:
+      base-url: ${BOSS_INTEGRATION_TECH_BASE_URL:http://127.0.0.1:8091/open-api}
+      secret: ${BOSS_INTEGRATION_SECRET_BOSS_TO_TECH:}
+    epc:
+      base-url: ${BOSS_INTEGRATION_EPC_BASE_URL:http://127.0.0.1:8092/eng/admin-api}
+      secret: ${BOSS_INTEGRATION_SECRET_BOSS_TO_EPC:}
+    timeout-ms: ${BOSS_INTEGRATION_TIMEOUT_MS:15000}
+  ai:
+    base-url: ${BOSS_AI_BASE_URL:https://api.deepseek.com}
+    api-key: ${BOSS_AI_API_KEY:}
+    model: ${BOSS_AI_MODEL:deepseek-chat}
+    timeout-ms: ${BOSS_AI_TIMEOUT_MS:60000}
+    max-tokens: ${BOSS_AI_MAX_TOKENS:8192}
+
+logging:
+  level:
+    root: info
+    com.boss: info
+  file:
+    name: ${BOSS_LOG_FILE:logs/boss-backend.log}
