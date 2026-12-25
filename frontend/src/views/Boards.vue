@@ -45,7 +45,27 @@
           <span>{{ activeMeta.name }} · {{ activeMeta.boardName }}</span>
           <span v-if="viewerName" class="frame-card__viewer">{{ viewerName }} · 只读</span>
         </div>
-        <div class="frame-card__meta"><i class="sync-dot" />数据实时同步</div>
+        <div class="frame-card__tools">
+          <div v-if="active === 'CRM'" class="lang-switch" role="group" aria-label="看板语言">
+            <button
+              type="button"
+              class="lang-switch__btn"
+              :class="{ 'is-active': boardLocale === 'zh-CN' }"
+              @click="setBoardLocale('zh-CN')"
+            >
+              中文
+            </button>
+            <button
+              type="button"
+              class="lang-switch__btn"
+              :class="{ 'is-active': boardLocale === 'en-US' }"
+              @click="setBoardLocale('en-US')"
+            >
+              English
+            </button>
+          </div>
+          <div class="frame-card__meta"><i class="sync-dot" />数据实时同步</div>
+        </div>
       </div>
       <div class="frame-wrap">
         <iframe
@@ -53,7 +73,7 @@
           :key="frameKey"
           ref="iframeRef"
           class="board-frame"
-          :src="activeMeta.path"
+          :src="frameSrc"
           :title="activeMeta.boardName"
           allow="clipboard-read; clipboard-write; fullscreen"
           @load="onFrameLoad"
@@ -121,9 +141,21 @@ const SYSTEMS = [
   },
 ]
 
+const BOARD_LOCALE_KEY = 'boss_board_locale'
+type BoardLocale = 'zh-CN' | 'en-US'
+
+function readBoardLocale(): BoardLocale {
+  try {
+    return localStorage.getItem(BOARD_LOCALE_KEY) === 'en-US' ? 'en-US' : 'zh-CN'
+  } catch {
+    return 'zh-CN'
+  }
+}
+
 const route = useRoute()
 const router = useRouter()
 const active = ref('CRM')
+const boardLocale = ref<BoardLocale>(readBoardLocale())
 const loading = ref(false)
 const frameLoading = ref(false)
 const frameReady = ref(false)
@@ -138,6 +170,28 @@ let requestSeq = 0
 let retryCount = 0
 
 const activeMeta = computed(() => SYSTEMS.find((s) => s.code === active.value) || SYSTEMS[0])
+
+const frameSrc = computed(() => {
+  const meta = activeMeta.value
+  if (meta.code !== 'CRM') return meta.path
+  const sep = meta.path.includes('?') ? '&' : '?'
+  return `${meta.path}${sep}lang=${boardLocale.value}`
+})
+
+function setBoardLocale(locale: BoardLocale) {
+  if (boardLocale.value === locale) return
+  boardLocale.value = locale
+  try {
+    localStorage.setItem(BOARD_LOCALE_KEY, locale)
+  } catch {
+    // 本地存储不可用时仅切换当前会话
+  }
+  if (active.value === 'CRM' && frameReady.value) {
+    retryCount = 0
+    frameLoading.value = true
+    frameKey.value += 1
+  }
+}
 
 function asCode(v: any) {
   const code = String(v || '').toUpperCase()
@@ -436,6 +490,43 @@ onBeforeUnmount(() => {
   border-radius: 999px;
   background: #f2f4f9;
 }
+.frame-card__tools {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: none;
+}
+.lang-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 8px;
+  background: #f2f4f9;
+  border: 1px solid #e4e8f0;
+}
+.lang-switch__btn {
+  border: 0;
+  background: transparent;
+  color: #667085;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  padding: 5px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s, color 0.15s, box-shadow 0.15s;
+}
+.lang-switch__btn:hover {
+  color: #1d2939;
+}
+.lang-switch__btn.is-active {
+  background: #fff;
+  color: var(--boss-primary);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12);
+}
 .frame-card__meta {
   display: flex;
   align-items: center;
@@ -530,6 +621,9 @@ onBeforeUnmount(() => {
   }
 }
 @media (max-width: 560px) {
+  .frame-card__meta {
+    display: none;
+  }
   .system-switch {
     gap: 2px;
     padding: 4px;
