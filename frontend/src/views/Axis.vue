@@ -14,16 +14,8 @@
         <div class="summary-card__label">全部事件</div>
       </div>
       <div class="summary-card">
-        <div class="summary-card__num" style="color: #0e9384">{{ summary.linked ?? '—' }}</div>
-        <div class="summary-card__label">已关联业务</div>
-      </div>
-      <div class="summary-card">
-        <div class="summary-card__num" style="color: #d97706">{{ summary.unlinked ?? '—' }}</div>
-        <div class="summary-card__label">待关联事件</div>
-      </div>
-      <div class="summary-card">
         <div class="summary-card__num" style="color: #3155d9">{{ summary.subjects ?? '—' }}</div>
-        <div class="summary-card__label">业务主体</div>
+        <div class="summary-card__label">业务 / 项目</div>
       </div>
     </div>
 
@@ -31,7 +23,73 @@
       <el-tabs v-model="activeTab" @tab-change="onTabChange">
         <!-- 统一业务时间轴 -->
         <el-tab-pane label="业务时间轴" name="timeline">
-          <div class="toolbar">
+          <div class="toolbar filter-bar">
+            <el-select
+              v-model="filters.customer"
+              clearable
+              filterable
+              placeholder="客户"
+              style="width: 170px"
+              @change="loadTimeline(true)"
+            >
+              <el-option
+                v-for="c in options.customers"
+                :key="c.value"
+                :label="c.label"
+                :value="c.value"
+              />
+            </el-select>
+            <el-select
+              v-model="filters.bizKey"
+              clearable
+              filterable
+              placeholder="业务 / 项目"
+              style="width: 240px"
+              @change="loadTimeline(true)"
+            >
+              <el-option
+                v-for="b in options.businesses"
+                :key="b.value"
+                :label="bizOptionLabel(b)"
+                :value="b.value"
+              />
+            </el-select>
+            <el-select
+              v-model="filters.owner"
+              clearable
+              filterable
+              placeholder="负责人"
+              style="width: 160px"
+              @change="loadTimeline(true)"
+            >
+              <el-option-group
+                v-for="g in options.ownerGroups"
+                :key="g.dept"
+                :label="g.label"
+              >
+                <el-option
+                  v-for="o in g.options"
+                  :key="o.value"
+                  :label="o.label"
+                  :value="o.value"
+                />
+              </el-option-group>
+            </el-select>
+            <el-select
+              v-model="filters.bizType"
+              clearable
+              filterable
+              placeholder="业务 / 项目类型"
+              style="width: 170px"
+              @change="loadTimeline(true)"
+            >
+              <el-option
+                v-for="t in options.bizTypes"
+                :key="t.value"
+                :label="t.label"
+                :value="t.value"
+              />
+            </el-select>
             <el-radio-group v-model="filters.system" @change="loadTimeline(true)">
               <el-radio-button value="">全部系统</el-radio-button>
               <el-radio-button value="CRM">销售</el-radio-button>
@@ -42,7 +100,7 @@
               v-model="filters.keyword"
               clearable
               placeholder="搜索事件 / 项目 / 客户"
-              style="width: 220px"
+              style="width: 200px"
               @keyup.enter="loadTimeline(true)"
               @clear="loadTimeline(true)"
             />
@@ -51,7 +109,7 @@
               type="date"
               value-format="YYYY-MM-DD"
               placeholder="起始日期"
-              style="width: 150px"
+              style="width: 140px"
               @change="loadTimeline(true)"
             />
             <el-button type="primary" @click="loadTimeline(true)">查询</el-button>
@@ -90,6 +148,7 @@
                     <div v-if="hasMeta(ev)" class="timeline-card__meta">
                       <span v-if="ev.bizName">业务：{{ ev.bizName }}</span>
                       <span v-if="ev.customerName">客户：{{ ev.customerName }}</span>
+                      <span v-if="ev.bizTypeLabel">类型：{{ ev.bizTypeLabel }}</span>
                       <span v-if="ev.phase">{{ ev.phase }}</span>
                       <span v-if="ev.actor || ev.ownerName">{{ ev.actor || ev.ownerName }}</span>
                     </div>
@@ -116,6 +175,9 @@
                 <div class="chain-name">{{ row.bizName || row.bizKey || '—' }}</div>
                 <div class="muted">{{ row.customerName || '—' }}</div>
               </template>
+            </el-table-column>
+            <el-table-column label="类型" width="110">
+              <template #default="{ row }">{{ row.bizTypeLabel || '—' }}</template>
             </el-table-column>
             <el-table-column prop="ownerName" label="负责人" width="110" />
             <el-table-column label="金额" width="120">
@@ -159,57 +221,6 @@
             />
           </div>
         </el-tab-pane>
-
-        <!-- 未关联事件 -->
-        <el-tab-pane label="未关联事件" name="unlinked">
-          <div class="toolbar">
-            <el-select v-model="unlinkedSystem" clearable placeholder="全部系统" style="width: 150px" @change="loadUnlinked">
-              <el-option label="销售 CRM" value="CRM" />
-              <el-option label="技术支持" value="TECH" />
-              <el-option label="工程管理" value="EPC" />
-            </el-select>
-            <el-button type="primary" @click="loadUnlinked">刷新</el-button>
-            <span class="muted">尚未匹配到业务主体的事件，系统会自动按项目编号 / 客户等信息关联</span>
-          </div>
-          <el-table v-loading="unlinkedLoading" :data="unlinked" border>
-            <el-table-column label="来源系统" width="110">
-              <template #default="{ row }">
-                <span class="sys-badge" :style="{ '--c': systemColor(row.sourceSystem) }">{{ systemName(row.sourceSystem) }}</span>
-              </template>
-            </el-table-column>
-            <el-table-column prop="title" label="事件" min-width="200" />
-            <el-table-column prop="summary" label="摘要" min-width="240" show-overflow-tooltip />
-            <el-table-column prop="bizKey" label="业务标识" width="160" show-overflow-tooltip />
-            <el-table-column prop="entityNo" label="单据编号" width="150" show-overflow-tooltip />
-            <el-table-column label="发生时间" width="150">
-              <template #default="{ row }">{{ fmtTime(row.occurredAt) }}</template>
-            </el-table-column>
-            <template #empty><el-empty description="暂无未关联事件" :image-size="60" /></template>
-          </el-table>
-        </el-tab-pane>
-
-        <!-- 业务主体 -->
-        <el-tab-pane label="业务主体" name="subjects">
-          <div class="toolbar">
-            <el-input v-model="subjectKeyword" clearable placeholder="搜索业务主体" style="width: 260px" @keyup.enter="loadSubjects" @clear="loadSubjects" />
-            <el-button type="primary" @click="loadSubjects">查询</el-button>
-          </div>
-          <el-table v-loading="subjectsLoading" :data="subjects" border>
-            <el-table-column prop="bizKey" label="业务标识" width="180" />
-            <el-table-column label="业务名称" min-width="220">
-              <template #default="{ row }">{{ row.bizName || row.name || '—' }}</template>
-            </el-table-column>
-            <el-table-column prop="customerName" label="客户" min-width="180" />
-            <el-table-column prop="ownerName" label="负责人" width="110" />
-            <el-table-column label="事件数" width="90" align="center">
-              <template #default="{ row }">{{ row.eventCount ?? row.count ?? '—' }}</template>
-            </el-table-column>
-            <el-table-column label="最近时间" width="160">
-              <template #default="{ row }">{{ fmtTime(row.lastAt || row.lastEventAt) }}</template>
-            </el-table-column>
-            <template #empty><el-empty description="暂无业务主体" :image-size="60" /></template>
-          </el-table>
-        </el-tab-pane>
       </el-tabs>
     </div>
 
@@ -233,6 +244,7 @@
           <div class="chain-info">
             <div><span class="muted">客户：</span>{{ chainDetail.customerName || '—' }}</div>
             <div><span class="muted">负责人：</span>{{ chainDetail.ownerName || '—' }}</div>
+            <div><span class="muted">类型：</span>{{ chainDetail.bizTypeLabel || '—' }}</div>
             <div><span class="muted">金额：</span>{{ chainDetail.amount ? fmtAmount(chainDetail.amount) : '—' }}</div>
             <div><span class="muted">业务标识：</span>{{ chainDetail.bizKey || '—' }}</div>
           </div>
@@ -277,7 +289,8 @@
             <el-descriptions-item label="来源系统">{{ systemName(eventDetail.sourceSystem) }}</el-descriptions-item>
             <el-descriptions-item label="业务">{{ eventDetail.bizName || eventDetail.bizKey || '—' }}</el-descriptions-item>
             <el-descriptions-item label="客户">{{ eventDetail.customerName || '—' }}</el-descriptions-item>
-            <el-descriptions-item label="负责人">{{ eventDetail.ownerName || '—' }}</el-descriptions-item>
+            <el-descriptions-item label="业务类型">{{ eventDetail.bizTypeLabel || '—' }}</el-descriptions-item>
+            <el-descriptions-item label="负责人">{{ eventDetail.ownerName || '—' }}<template v-if="eventDetail.ownerDeptLabel"> · {{ eventDetail.ownerDeptLabel }}</template></el-descriptions-item>
             <el-descriptions-item label="金额">{{ eventDetail.amount ? fmtAmount(eventDetail.amount) : '—' }}</el-descriptions-item>
             <el-descriptions-item label="阶段">{{ eventDetail.phase || '—' }}</el-descriptions-item>
             <el-descriptions-item label="事件类型">{{ eventDetail.eventType || '—' }}</el-descriptions-item>
@@ -285,7 +298,6 @@
             <el-descriptions-item label="状态变化">{{ eventDetail.statusBefore || '—' }} → {{ eventDetail.statusAfter || '—' }}</el-descriptions-item>
             <el-descriptions-item label="操作人">{{ eventDetail.actor || '—' }}</el-descriptions-item>
             <el-descriptions-item label="发生时间">{{ fmtTime(eventDetail.occurredAt) }}</el-descriptions-item>
-            <el-descriptions-item label="关联状态">{{ eventDetail.linked ? '已关联' : '未关联' }}</el-descriptions-item>
           </el-descriptions>
           <div v-if="eventDetail.refs && Object.keys(eventDetail.refs).length" style="margin-top: 12px">
             <div class="drawer-section__title">关联信息</div>
@@ -316,7 +328,22 @@ const loading = ref(false)
 const activeTab = ref('timeline')
 const summary = ref<any>({})
 
-const filters = reactive({ system: '', keyword: '', since: '' as any })
+const filters = reactive({
+  system: '',
+  keyword: '',
+  since: '' as any,
+  customer: '',
+  bizKey: '',
+  owner: '',
+  bizType: '',
+})
+const options = reactive<{
+  customers: any[]
+  businesses: any[]
+  ownerGroups: any[]
+  bizTypes: any[]
+}>({ customers: [], businesses: [], ownerGroups: [], bizTypes: [] })
+
 const axisEvents = ref<any[]>([])
 const axisTotal = ref(0)
 const axisPage = ref(0)
@@ -333,16 +360,32 @@ const chainTotal = ref(0)
 const chainVisible = ref(false)
 const chainDetail = ref<any>(null)
 
-const unlinkedLoading = ref(false)
-const unlinked = ref<any[]>([])
-const unlinkedSystem = ref('')
-
-const subjectsLoading = ref(false)
-const subjects = ref<any[]>([])
-const subjectKeyword = ref('')
-
 const eventVisible = ref(false)
 const eventDetail = ref<any>(null)
+
+function bizOptionLabel(b: any) {
+  const name = b.bizName || b.bizKey || ''
+  return b.customerName ? `${name} · ${b.customerName}` : name
+}
+
+function ownerParams() {
+  const raw = String(filters.owner || '')
+  const idx = raw.indexOf('|')
+  if (idx < 0) return { ownerDept: '', ownerName: '' }
+  return { ownerDept: raw.slice(0, idx), ownerName: raw.slice(idx + 1) }
+}
+
+async function loadOptions() {
+  try {
+    const res = await get<any>('/axis/options')
+    options.customers = res?.customers || []
+    options.businesses = res?.businesses || []
+    options.ownerGroups = res?.ownerGroups || []
+    options.bizTypes = res?.bizTypes || []
+  } catch {
+    // 选项加载失败时保留空选项，不阻塞时间轴
+  }
+}
 
 async function loadSummary() {
   try {
@@ -358,10 +401,16 @@ async function loadTimeline(reset = true) {
   }
   axisLoading.value = true
   try {
+    const owner = ownerParams()
     const res = await get<any>('/axis/events', {
       system: filters.system,
       keyword: filters.keyword,
       since: filters.since,
+      customer: filters.customer,
+      bizKey: filters.bizKey,
+      bizType: filters.bizType,
+      ownerDept: owner.ownerDept,
+      ownerName: owner.ownerName,
       page: axisPage.value,
       size: axisSize,
     })
@@ -397,31 +446,9 @@ async function loadChains() {
   }
 }
 
-async function loadUnlinked() {
-  unlinkedLoading.value = true
-  try {
-    const res = await get<any>('/axis/unlinked', { system: unlinkedSystem.value, limit: 100 })
-    unlinked.value = res?.items || []
-  } finally {
-    unlinkedLoading.value = false
-  }
-}
-
-async function loadSubjects() {
-  subjectsLoading.value = true
-  try {
-    const res = await get<any>('/axis/subjects', { keyword: subjectKeyword.value, limit: 100 })
-    subjects.value = res?.items || []
-  } finally {
-    subjectsLoading.value = false
-  }
-}
-
 function onTabChange(name: any) {
   if (name === 'timeline') loadTimeline(true)
   else if (name === 'chains') loadChains()
-  else if (name === 'unlinked') loadUnlinked()
-  else if (name === 'subjects') loadSubjects()
 }
 
 async function openChain(row: any) {
@@ -488,27 +515,25 @@ function dayLabel(v?: string | null) {
 }
 
 function hasMeta(ev: any) {
-  return Boolean(ev.bizName || ev.customerName || ev.phase || ev.actor || ev.ownerName)
+  return Boolean(ev.bizName || ev.customerName || ev.bizTypeLabel || ev.phase || ev.actor || ev.ownerName)
 }
 
 async function reload() {
   loading.value = true
   try {
-    await Promise.all([loadSummary(), loadTimeline(true)])
+    await Promise.all([loadOptions(), loadSummary(), loadTimeline(true)])
   } finally {
     loading.value = false
   }
   if (activeTab.value === 'chains') loadChains()
-  if (activeTab.value === 'unlinked') loadUnlinked()
-  if (activeTab.value === 'subjects') loadSubjects()
 }
 
 onMounted(async () => {
   const q = String(route.query.tab || '')
-  if (['timeline', 'lanes', 'chains', 'unlinked', 'subjects'].includes(q)) {
+  if (['timeline', 'lanes', 'chains'].includes(q)) {
     activeTab.value = q === 'lanes' ? 'timeline' : q
   }
-  await loadSummary()
+  await Promise.all([loadOptions(), loadSummary()])
   onTabChange(activeTab.value)
 })
 </script>
@@ -516,7 +541,7 @@ onMounted(async () => {
 <style scoped>
 .summary-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
   margin-bottom: 16px;
 }
@@ -541,6 +566,9 @@ onMounted(async () => {
 }
 .axis-card {
   padding-top: 10px;
+}
+.filter-bar {
+  row-gap: 8px;
 }
 .axis-wrap {
   min-height: 220px;

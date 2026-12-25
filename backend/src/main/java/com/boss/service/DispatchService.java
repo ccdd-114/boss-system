@@ -4,6 +4,7 @@ import com.boss.auth.AuthContext;
 import com.boss.common.ApiException;
 import com.boss.common.JsonUtil;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
@@ -15,17 +16,21 @@ import java.sql.Statement;
 import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /** 督办台账：总经理交办事项、进度与闭环记录。 */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class DispatchService {
 
     private final JdbcTemplate jdbc;
     private final AuditService audit;
+    private final FeedbackService feedbackService;
 
     public Map<String, Object> list(String status, String keyword, int page, int size) {
         StringBuilder where = new StringBuilder(" WHERE 1=1");
@@ -95,6 +100,10 @@ public class DispatchService {
         String content = JsonUtil.str(body, "content");
         String category = JsonUtil.str(body, "category");
         String owner = JsonUtil.str(body, "ownerName");
+        if (owner == null) {
+            throw new ApiException("请选择负责人");
+        }
+        validateOwner(owner);
         String priority = normPriority(JsonUtil.str(body, "priority"));
         Date due = parseDate(JsonUtil.str(body, "dueDate"));
         String operator = AuthContext.displayName();
@@ -125,6 +134,10 @@ public class DispatchService {
         String content = JsonUtil.str(body, "content");
         String category = JsonUtil.str(body, "category");
         String owner = JsonUtil.str(body, "ownerName");
+        String oldOwner = strOf(old.get("owner_name"));
+        if (owner != null && !owner.equals(oldOwner)) {
+            validateOwner(owner);
+        }
         String priority = body.containsKey("priority") ? normPriority(JsonUtil.str(body, "priority"))
                 : String.valueOf(old.get("priority"));
         Date due = body.containsKey("dueDate") ? parseDate(JsonUtil.str(body, "dueDate")) : toDate(old.get("due_date"));
@@ -153,6 +166,49 @@ public class DispatchService {
         }
         log(id, action == null || action.isBlank() ? "PROGRESS" : action.toUpperCase(), content.trim(), AuthContext.displayName());
         return detail(id);
+    }
+
+    /** 负责人必须是三系统真实存在的用户（来源：业务轴事件与三系统用户目录）。 */
+    private void validateOwner(String owner) {
+        Set<String> names = new HashSet<>();
+        try {
+            names.addAll(jdbc.queryForList(
+                    "SELECT DISTINCT owner_name FROM boss_axis_event WHERE owner_name IS NOT NULL AND owner_name <> ''",
+                    String.class));
+        } catch (Exception e) {
+            log.warn("读取业务轴负责人失败: {}", e.getMessage());
+        }
+        for (String system : List.of("CRM", "TECH", "EPC")) {
+            try {
+                Map<String, Object> res = feedbackService.targets(system);
+                Object usersObj = res.get("users");
+                if (usersObj instanceof List<?> users) {
+                    for (Object o : users) {
+                        if (o instanceof Map<?, ?> m) {
+                            for (String key : List.of("name", "nickname", "realName", "username", "label")) {
+                                Object v = m.get(key);
+                                if (v != null && !String.valueOf(v).isBlank()) {
+                                    names.add(String.valueOf(v).trim());
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                log.warn("读取 {} 用户目录失败: {}", system, e.getMessage());
+            }
+        }
+        if (!names.contains(owner.trim())) {
+            throw new ApiException("负责人必须是系统中存在的真实人员，请从下拉列表选择");
+        }
+    }
+
+    private static String strOf(Object v) {
+        if (v == null) {
+            return null;
+        }
+        String s = String.valueOf(v).trim();
+        return s.isEmpty() ? null : s;
     }
 
     private void log(long id, String action, String content, String operator) {

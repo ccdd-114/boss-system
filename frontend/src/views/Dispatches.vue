@@ -109,7 +109,32 @@
           <el-input v-model="form.category" maxlength="50" placeholder="如：经营 / 交付 / 回款 / 风险" />
         </el-form-item>
         <el-form-item label="负责人" required>
-          <el-input v-model="form.ownerName" maxlength="50" placeholder="请输入负责人姓名" />
+          <el-select
+            v-model="form.ownerName"
+            filterable
+            :loading="ownersLoading"
+            placeholder="请选择负责人"
+            no-data-text="暂无可选负责人"
+            style="width: 100%"
+          >
+            <el-option-group
+              v-for="g in ownerGroups"
+              :key="g.dept"
+              :label="g.label"
+            >
+              <el-option
+                v-for="o in g.options"
+                :key="o.value"
+                :label="o.label"
+                :value="o.name"
+              />
+            </el-option-group>
+            <el-option
+              v-if="legacyOwner"
+              :label="legacyOwner + '（历史负责人）'"
+              :value="legacyOwner"
+            />
+          </el-select>
         </el-form-item>
         <el-form-item label="优先级">
           <el-select v-model="form.priority" style="width: 100%">
@@ -247,6 +272,55 @@ const acting = ref(false)
 const logText = ref('')
 const logAction = ref('PROGRESS')
 
+const ownerGroups = ref<any[]>([])
+const ownersLoading = ref(false)
+const originalOwner = ref('')
+const legacyOwner = ref('')
+
+const OWNER_SOURCES = [
+  { system: 'CRM', dept: 'SALES', label: '销售部' },
+  { system: 'TECH', dept: 'TECH', label: '技术部' },
+  { system: 'EPC', dept: 'EPC', label: '工程部' },
+]
+
+async function loadOwners() {
+  ownersLoading.value = true
+  try {
+    const seen = new Set<string>()
+    const groups = await Promise.all(
+      OWNER_SOURCES.map(async (src) => {
+        try {
+          const res = await get<any>('/feedback/targets', { system: src.system })
+          const users = res?.users || res?.items || []
+          const options: any[] = []
+          for (const u of users) {
+            const name = String(u.name ?? u.nickname ?? u.realName ?? u.username ?? u.label ?? '').trim()
+            if (!name || seen.has(name)) continue
+            seen.add(name)
+            const role = String(u.role ?? u.roleName ?? u.roleLabel ?? '').trim()
+            const extra = String(u.extra ?? '').trim()
+            options.push({
+              value: `${src.dept}|${name}`,
+              name,
+              label: name + (role ? `（${role}）` : '') + (extra && extra !== name ? ` · ${extra}` : ''),
+            })
+          }
+          return { dept: src.dept, label: src.label, options }
+        } catch {
+          return { dept: src.dept, label: src.label, options: [] }
+        }
+      }),
+    )
+    ownerGroups.value = groups.filter((g) => g.options.length)
+  } finally {
+    ownersLoading.value = false
+  }
+}
+
+function hasOwnerOption(name: string) {
+  return ownerGroups.value.some((g) => g.options.some((o: any) => o.name === name))
+}
+
 async function load() {
   loading.value = true
   try {
@@ -278,6 +352,8 @@ function filterByStatus(status: string) {
 
 function openCreate() {
   editingId.value = null
+  originalOwner.value = ''
+  legacyOwner.value = ''
   form.title = ''
   form.content = ''
   form.category = ''
@@ -285,10 +361,13 @@ function openCreate() {
   form.priority = 'NORMAL'
   form.dueDate = ''
   editVisible.value = true
+  if (!ownerGroups.value.length) loadOwners()
 }
 
 function openEdit(row: any) {
   editingId.value = row.id
+  originalOwner.value = row.ownerName || ''
+  legacyOwner.value = ''
   form.title = row.title || ''
   form.content = row.content || ''
   form.category = row.category || ''
@@ -296,6 +375,10 @@ function openEdit(row: any) {
   form.priority = row.priority || 'NORMAL'
   form.dueDate = row.dueDate || ''
   editVisible.value = true
+  loadOwners().then(() => {
+    const name = (row.ownerName || '').trim()
+    if (name && !hasOwnerOption(name)) legacyOwner.value = name
+  })
 }
 
 async function save() {
@@ -308,7 +391,12 @@ async function save() {
     return
   }
   if (!form.ownerName.trim()) {
-    ElMessage.warning('请填写负责人')
+    ElMessage.warning('请选择负责人')
+    return
+  }
+  const ownerIsLegacy = Boolean(editingId.value && form.ownerName.trim() === originalOwner.value.trim())
+  if (!hasOwnerOption(form.ownerName.trim()) && !ownerIsLegacy) {
+    ElMessage.warning('请从负责人下拉列表中选择系统中真实存在的人员')
     return
   }
   saving.value = true
@@ -456,7 +544,10 @@ function logActionLabel(a?: string) {
   }
 }
 
-onMounted(load)
+onMounted(() => {
+  load()
+  loadOwners()
+})
 </script>
 
 <style scoped>

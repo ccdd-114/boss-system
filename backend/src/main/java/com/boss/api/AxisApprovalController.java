@@ -29,15 +29,30 @@ public class AxisApprovalController {
                                       @RequestParam(required = false) String system,
                                       @RequestParam(required = false) String keyword,
                                       @RequestParam(required = false) String since,
+                                      @RequestParam(required = false) String customer,
+                                      @RequestParam(required = false) String bizType,
+                                      @RequestParam(required = false) String ownerDept,
+                                      @RequestParam(required = false) String ownerName,
                                       @RequestParam(defaultValue = "0") int page,
                                       @RequestParam(defaultValue = "50") int size) {
-        return ApiResponse.ok(axisService.page(lane, bizKey, system, keyword, since, page, size));
+        return ApiResponse.ok(axisService.page(lane, bizKey, system, keyword, since,
+                customer, bizType, ownerDept, ownerName, page, size));
     }
 
     @GetMapping("/axis/chains")
     public Map<String, Object> chains(@RequestParam(required = false) String keyword,
+                                      @RequestParam(required = false) String customer,
+                                      @RequestParam(required = false) String bizKey,
+                                      @RequestParam(required = false) String bizType,
+                                      @RequestParam(required = false) String ownerDept,
+                                      @RequestParam(required = false) String ownerName,
                                       @RequestParam(defaultValue = "100") int limit) {
-        return ApiResponse.ok(axisService.chains(keyword, limit));
+        return ApiResponse.ok(axisService.chains(keyword, customer, bizKey, bizType, ownerDept, ownerName, limit));
+    }
+
+    @GetMapping("/axis/options")
+    public Map<String, Object> options() {
+        return ApiResponse.ok(axisService.options());
     }
 
     @GetMapping("/axis/unlinked")
