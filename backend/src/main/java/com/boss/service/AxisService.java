@@ -1,6 +1,7 @@
 package com.boss.service;
 
 import com.boss.common.JsonUtil;
+import com.boss.integration.SignClient;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -42,6 +43,7 @@ public class AxisService {
     );
 
     private final JdbcTemplate jdbc;
+    private final SignClient signClient;
 
     public int ingest(String system, JsonNode events) {
         if (events == null || !events.isArray()) {
@@ -282,6 +284,285 @@ public class AxisService {
         result.put("page", p);
         result.put("size", s);
         return result;
+    }
+
+    /**
+     * 有序总轴：某条业务（bizKey）下的全部节点，按发生时间升序排列。
+     * 每个节点带来源系统、实体类型/单号、refs、sourceUrl，供前端「点节点看详情」。
+     */
+    public Map<String, Object> business(String bizKey) {
+        if (bizKey == null || bizKey.isBlank()) {
+            return Map.of("bizKey", "", "events", List.of(), "total", 0);
+        }
+        String key = bizKey.trim();
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT * FROM boss_axis_event WHERE biz_key = ? ORDER BY occurred_at ASC, id ASC", key);
+        List<Map<String, Object>> events = rows.stream().map(this::toView).toList();
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("bizKey", key);
+        out.put("events", events);
+        out.put("total", events.size());
+        if (!rows.isEmpty()) {
+            Map<String, Object> first = rows.get(0);
+            out.put("bizName", first.get("biz_name"));
+            out.put("customerName", first.get("customer_name"));
+            out.put("ownerName", first.get("owner_name"));
+            out.put("amount", first.get("amount"));
+            String type = str(first.get("biz_type"));
+            out.put("bizType", type);
+            out.put("bizTypeLabel", type == null ? null : bizTypeLabel(type));
+        }
+        return out;
+    }
+
+    /** 节点详情：按事件主键取完整字段（含 refs / sourceUrl / 实体信息）。 */
+    public Map<String, Object> node(long id) {
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT * FROM boss_axis_event WHERE id = ?", id);
+        if (rows.isEmpty()) {
+            return Map.of();
+        }
+        return toView(rows.get(0));
+    }
+
+    /**
+     * 项目阶段轴（调度系统用）：把 CRM 销售阶段轴 + EPC 项目阶段轴合成一条整轴。
+     * 节点名完全沿用两个系统的阶段名；只显示「已到达」的节点（由各适配器截断）。
+     * EPC 项目带 source_biz_no（= CRM 商机号）时并入该商机所在行：销售前段 → EPC 六阶段 → 销售后段。
+     */
+    public Map<String, Object> stageBoard(String keyword) {
+        String kw = keyword == null ? null : keyword.trim().toLowerCase();
+        List<Map<String, Object>> items = new ArrayList<>();
+        List<Map<String, Object>> errors = new ArrayList<>();
+
+        List<Map<String, Object>> crmRows = new ArrayList<>();
+        try {
+            JsonNode crm = signClient.get("CRM", "/boss/stage-axis");
+            for (JsonNode n : crm.path("items")) {
+                Map<String, Object> it = JsonUtil.toMap(n);
+                List<Map<String, Object>> stages = new ArrayList<>();
+                for (JsonNode sn : n.path("stages")) {
+                    Map<String, Object> st = JsonUtil.toMap(sn);
+                    st.put("system", "CRM");
+                    stages.add(st);
+                }
+                // 情况3：只有销售、售后找了工程部（CRM m04_after_sales 有工程支援）→ 追加「售后维修」节点（EPC 系统）
+                if (n.has("afterSale") && n.get("afterSale").isObject()) {
+                    Map<String, Object> st = JsonUtil.toMap(n.get("afterSale"));
+                    st.put("key", "AFTER_SALE");
+                    st.put("system", "EPC");
+                    st.put("afterSale", true);
+                    stages.add(st);
+                }
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("key", it.get("opportunityNo"));
+                row.put("kind", "SALES");
+                row.put("system", "CRM");
+                row.put("bizName", it.get("name"));
+                row.put("customerName", it.get("customerName"));
+                row.put("ownerName", it.get("ownerName"));
+                row.put("currentStageLabel", it.get("stageLabel"));
+                row.put("stages", stages);
+                row.put("sourceBizNo", null);
+                row.put("hasCrmAfterSale", n.has("afterSale") && n.get("afterSale").isObject());
+                // CRM 移交工程链接（m04_epc_project_link）：EPC 项目 source_biz_no 丢失时用 epcProjectNo 回退匹配
+                if (n.has("epcLink") && n.get("epcLink").isObject()) {
+                    String linkProjectNo = n.get("epcLink").path("epcProjectNo").asText(null);
+                    if (linkProjectNo != null && !linkProjectNo.isBlank()) {
+                        row.put("epcLinkProjectNo", linkProjectNo);
+                    }
+                }
+                crmRows.add(row);
+            }
+        } catch (Exception e) {
+            errors.add(Map.of("system", "CRM", "message", shortMsg(e)));
+        }
+
+        List<Map<String, Object>> epcRows = new ArrayList<>();
+        try {
+            JsonNode epc = signClient.get("EPC", "/boss/stage-axis");
+            for (JsonNode n : epc.path("items")) {
+                Map<String, Object> it = JsonUtil.toMap(n);
+                List<Map<String, Object>> stages = new ArrayList<>();
+                for (JsonNode sn : n.path("stages")) {
+                    Map<String, Object> st = JsonUtil.toMap(sn);
+                    st.put("system", "EPC");
+                    stages.add(st);
+                }
+                if (n.has("afterSale") && n.get("afterSale").isObject()) {
+                    Map<String, Object> st = JsonUtil.toMap(n.get("afterSale"));
+                    st.put("system", "EPC");
+                    st.put("afterSale", true);
+                    stages.add(st);
+                }
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("key", it.get("projectNo"));
+                row.put("kind", "EPC");
+                row.put("system", "EPC");
+                row.put("bizName", it.get("projectName"));
+                row.put("customerName", it.get("customerName"));
+                row.put("ownerName", null);
+                row.put("currentStageLabel", it.get("currentStageLabel"));
+                row.put("stages", stages);
+                row.put("sourceBizNo", it.get("sourceBizNo"));
+                row.put("projectSource", it.get("projectSource"));
+                epcRows.add(row);
+            }
+        } catch (Exception e) {
+            errors.add(Map.of("system", "EPC", "message", shortMsg(e)));
+        }
+
+        // 合并：EPC 项目若带 source_biz_no(商机号) 且匹配到 CRM 商机 → 并入该商机一行
+        Map<String, Map<String, Object>> crmByKey = new LinkedHashMap<>();
+        for (Map<String, Object> r : crmRows) {
+            crmByKey.put(String.valueOf(r.get("key")), r);
+        }
+        // 回退匹配表：CRM 行 epcLinkProjectNo -> CRM 行
+        Map<String, Map<String, Object>> crmByEpcProjectNo = new LinkedHashMap<>();
+        for (Map<String, Object> r : crmRows) {
+            Object pn = r.get("epcLinkProjectNo");
+            if (pn != null && !String.valueOf(pn).isBlank()) {
+                crmByEpcProjectNo.put(String.valueOf(pn), r);
+            }
+        }
+        List<Map<String, Object>> merged = new ArrayList<>(crmRows);
+        for (Map<String, Object> e : epcRows) {
+            String src = e.get("sourceBizNo") == null ? null : String.valueOf(e.get("sourceBizNo"));
+            Map<String, Object> target = src == null ? null : crmByKey.get(src);
+            // 回退：EPC 项目 source_biz_no 被编辑覆盖成 null 时，按 CRM 移交链接的 epc_project_no 匹配
+            if (target == null) {
+                String epcKey = e.get("key") == null ? null : String.valueOf(e.get("key"));
+                target = epcKey == null ? null : crmByEpcProjectNo.get(epcKey);
+            }
+            if (target == null) {
+                merged.add(e);
+                continue;
+            }
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> crmStages = (List<Map<String, Object>>) target.get("stages");
+            List<Map<String, Object>> epcStages = new ArrayList<>();
+            for (Map<String, Object> st : toStageList(e.get("stages"))) {
+                epcStages.add(st);
+            }
+            // 销售前段：到「赢单签约」为止；EPC 六阶段；销售后段：履约交付/回款完结/售后服务
+            List<Map<String, Object>> combined = new ArrayList<>();
+            String splitCode = "5";
+            List<Map<String, Object>> pre = new ArrayList<>();
+            List<Map<String, Object>> post = new ArrayList<>();
+            boolean seenSplit = false;
+            for (Map<String, Object> st : crmStages) {
+                if (!seenSplit) {
+                    pre.add(st);
+                    if (splitCode.equals(String.valueOf(st.get("key")))) {
+                        seenSplit = true;
+                    }
+                } else {
+                    post.add(st);
+                }
+            }
+            // 合并时去掉 CRM 侧追加的「售后维修」节点（EPC 行自带 afterSale，避免重复）
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> crmNoAfter = new ArrayList<>();
+            for (Map<String, Object> st : (List<Map<String, Object>>) target.get("stages")) {
+                if (Boolean.TRUE.equals(st.get("afterSale"))) {
+                    continue;
+                }
+                crmNoAfter.add(st);
+            }
+            crmStages = crmNoAfter;
+            pre.clear();
+            post.clear();
+            seenSplit = false;
+            for (Map<String, Object> st : crmStages) {
+                if (!seenSplit) {
+                    pre.add(st);
+                    if (splitCode.equals(String.valueOf(st.get("key")))) {
+                        seenSplit = true;
+                    }
+                } else {
+                    post.add(st);
+                }
+            }
+            combined.addAll(pre);
+            combined.addAll(epcStages);
+            combined.addAll(post);
+            target.put("stages", combined);
+            target.put("kind", "MIXED");
+            target.put("epcKey", e.get("key"));
+            target.put("epcName", e.get("bizName"));
+            target.put("epcCurrentStageLabel", e.get("currentStageLabel"));
+        }
+
+        // keyword 过滤（bizName / key / customerName）
+        List<Map<String, Object>> filtered = new ArrayList<>();
+        for (Map<String, Object> row : merged) {
+            if (kw == null || kw.isEmpty() || matchesKeyword(row, kw)) {
+                filtered.add(row);
+            }
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("items", filtered);
+        out.put("total", filtered.size());
+        out.put("errors", errors);
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> toStageList(Object o) {
+        if (o instanceof List<?> l) {
+            return (List<Map<String, Object>>) l;
+        }
+        return new ArrayList<>();
+    }
+
+    private static boolean matchesKeyword(Map<String, Object> row, String kw) {
+        // 支持多词（按空白拆）：每个词都要能在任一字段命中（如 "EPC-20261222-0002 河北化工项目"）
+        String[] tokens = kw.trim().toLowerCase().split("\\s+");
+        for (String token : tokens) {
+            if (token.isEmpty()) {
+                continue;
+            }
+            boolean hit = false;
+            for (String field : new String[]{"bizName", "key", "customerName", "epcKey", "epcName"}) {
+                Object v = row.get(field);
+                if (v != null && String.valueOf(v).toLowerCase().contains(token)) {
+                    hit = true;
+                    break;
+                }
+            }
+            if (!hit) {
+                return false;
+            }
+        }
+        return tokens.length > 0;
+    }
+
+    private static String shortMsg(Exception e) {
+        String m = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+        return m.length() > 120 ? m.substring(0, 120) : m;
+    }
+
+    /**
+     * 阶段记录/待办指南（boss 弹窗用）：按 system 转发到对应系统的 stage-record 适配器。
+     * CRM: /boss/stage-record?opportunityNo=&stage=；EPC: /boss/stage-record?projectNo=&stageCode=
+     */
+    public Map<String, Object> stageRecord(String bizKey, String stage, String stageCode, String system) {
+        String sys = system == null ? "" : system.trim().toUpperCase(java.util.Locale.ROOT);
+        Map<String, String> q = new LinkedHashMap<>();
+        String path = "/boss/stage-record";
+        if ("EPC".equals(sys)) {
+            q.put("projectNo", bizKey);
+            q.put("stageCode", stageCode);
+        } else {
+            q.put("opportunityNo", bizKey);
+            // CRM 阶段是数字字符串（0/2/10…），报价节点是 QUOTE_xxx 字符串，统一按字符串透传
+            q.put("stage", stage != null && stage.isBlank() ? null : stage);
+            if (stageCode != null && stageCode.toUpperCase(java.util.Locale.ROOT).startsWith("QUOTE_")
+                    && (stage == null || stage.isBlank())) {
+                q.put("stage", stageCode);
+            }
+        }
+        return JsonUtil.toMap(signClient.get(sys, path, q));
     }
 
     public List<Map<String, Object>> recent(int limit) {

@@ -42,13 +42,13 @@ boss:
     admin-password: ${BOSS_INIT_ADMIN_PASSWORD:}
   integration:
     crm:
-      base-url: ${BOSS_INTEGRATION_CRM_BASE_URL:http://127.0.0.1:8082/admin-api}
+      base-url: ${BOSS_INTEGRATION_CRM_BASE_URL:http://127.0.0.1:8081/admin-api}
       secret: ${BOSS_INTEGRATION_SECRET_BOSS_TO_CRM:}
     tech:
       base-url: ${BOSS_INTEGRATION_TECH_BASE_URL:http://127.0.0.1:8091/open-api}
       secret: ${BOSS_INTEGRATION_SECRET_BOSS_TO_TECH:}
     epc:
-      base-url: ${BOSS_INTEGRATION_EPC_BASE_URL:http://127.0.0.1:8092/eng/admin-api}
+      base-url: ${BOSS_INTEGRATION_EPC_BASE_URL:http://127.0.0.1:8080/admin-api}
       secret: ${BOSS_INTEGRATION_SECRET_BOSS_TO_EPC:}
     timeout-ms: ${BOSS_INTEGRATION_TIMEOUT_MS:15000}
   ai:

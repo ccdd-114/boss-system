@@ -21,6 +21,42 @@
 
     <div class="card axis-card">
       <el-tabs v-model="activeTab" @tab-change="onTabChange">
+        <!-- 项目阶段轴：先看项目列表，点「查看」进入该项目的节点轴详情 -->
+        <el-tab-pane label="项目阶段轴" name="ordered">
+          <div class="toolbar">
+              <el-input v-model="orderedKeyword" clearable placeholder="搜索业务 / 项目 / 客户" style="width: 260px" @keyup.enter="loadOrdered" @clear="loadOrdered" />
+              <el-button type="primary" @click="loadOrdered">查询</el-button>
+              <span class="muted">共 {{ orderedTotal }} 条业务 / 项目</span>
+            </div>
+            <el-table v-loading="orderedLoading" :data="pagedOrdered" border>
+              <el-table-column label="业务 / 项目" min-width="220">
+                <template #default="{ row }">
+                  <div class="chain-name">{{ row.bizName || row.key || '—' }}</div>
+                  <div class="muted">{{ row.key }}</div>
+                </template>
+              </el-table-column>
+              <el-table-column prop="customerName" label="客户" min-width="160" show-overflow-tooltip />
+              <el-table-column prop="ownerName" label="负责人" width="110" />
+              <el-table-column prop="currentStageLabel" label="当前阶段" width="170" show-overflow-tooltip />
+              <el-table-column label="节点" width="70" align="center">
+                <template #default="{ row }">{{ (row.stages || []).length }}</template>
+              </el-table-column>
+              <el-table-column label="操作" width="90" fixed="right">
+                <template #default="{ row }">
+                  <el-button link type="primary" size="small" @click.stop="openStageView(row)">查看</el-button>
+                </template>
+              </el-table-column>
+              <template #empty><el-empty description="暂无业务 / 项目" :image-size="60" /></template>
+            </el-table>
+            <div class="pagination-bar">
+              <el-pagination
+                v-model:current-page="orderedPage"
+                :page-size="orderedSize"
+                :total="orderedTotal"
+                layout="total, prev, pager, next"
+              />
+            </div>
+        </el-tab-pane>
         <!-- 统一业务时间轴 -->
         <el-tab-pane label="业务时间轴" name="timeline">
           <div class="toolbar filter-bar">
@@ -311,18 +347,143 @@
         </div>
       </template>
     </el-drawer>
+
+
+    <!-- 项目阶段轴抽屉：点列表「查看」打开 -->
+    <el-drawer v-model="stageAxisVisible" :title="stageAxisBiz?.bizName || stageAxisBiz?.key || '项目阶段轴'" size="85vw">
+      <template v-if="stageAxisBiz">
+        <div class="drawer-section">
+          <div class="stage-view-head">
+            <span class="sys-badge" :style="{ '--c': systemColor(stageAxisBiz.system) }">{{ systemName(stageAxisBiz.system) }}</span>
+            <span class="stage-view-title">{{ stageAxisBiz.bizName || stageAxisBiz.key }}</span>
+          </div>
+          <div class="ordered-biz__meta stage-view-meta">
+            <span v-if="stageAxisBiz.customerName">客户：{{ stageAxisBiz.customerName }}</span>
+            <span v-if="stageAxisBiz.ownerName">负责人：{{ stageAxisBiz.ownerName }}</span>
+            <span v-if="stageAxisBiz.currentStageLabel">当前阶段：{{ stageAxisBiz.currentStageLabel }}</span>
+          </div>
+        </div>
+        <div class="drawer-section">
+          <div class="stage-axis-card__title">项目阶段</div>
+          <div class="chain stage-chain">
+            <div
+              v-for="(st, i) in (stageAxisBiz.stages || [])"
+              :key="(st.code != null ? st.code : st.key) + '-' + i"
+              class="chain-node stage-clickable"
+              :class="{ done: st.done, current: st.current, skipped: st.skipped, 'after-sale-node': st.afterSale, selected: stageModalVisible && stageModalStage === st }"
+              :title="st.label"
+              @click="openStageNode(stageAxisBiz, st, i)"
+            >
+              <div class="dot">{{ st.skipped ? '跳' : (st.done ? '✓' : i + 1) }}</div>
+              <div class="chain-label">{{ st.label }}</div>
+            </div>
+            <div v-if="!(stageAxisBiz.stages || []).length" class="muted">暂无节点</div>
+          </div>
+
+          <div class="stage-gm-bar">
+            <el-button size="small" @click="goPage('/approvals')">审批中心</el-button>
+            <el-button size="small" type="primary" @click="openDispatchDialog">发起督办</el-button>
+            <el-button size="small" @click="openSourceSystem">打开源系统</el-button>
+            <el-button size="small" @click="goPage('/announcements')">公告中心</el-button>
+            <el-button size="small" @click="goPage('/feedback')">留言反馈</el-button>
+          </div>
+        </div>
+      </template>
+    </el-drawer>
+
+    <!-- 阶段记录弹窗（对齐销售系统「阶段记录与待填写内容」） -->
+    <el-dialog v-model="stageModalVisible" :title="stageModalTitle" width="760px" append-to-body destroy-on-close>
+      <div v-loading="stageModalLoading" class="stage-modal">
+        <template v-if="stageModalData">
+          <div class="stage-modal__head">
+            <el-tag v-if="stageModalState" size="small" :type="stageModalStateType">{{ stageModalState }}</el-tag>
+            <span v-if="stageModalData.guide?.summary" class="stage-modal__summary">{{ stageModalData.guide.summary }}</span>
+          </div>
+          <div class="stage-modal__section">已填写记录</div>
+          <div v-if="!(stageModalData.record?.groups || []).length" class="stage-modal__empty">暂无记录</div>
+          <template v-else>
+            <div v-for="g in stageModalData.record.groups" :key="g.key" class="stage-modal__group">
+              <div class="stage-modal__group-title">{{ g.title }}</div>
+              <div v-if="!hasModalData(g)" class="stage-modal__empty">{{ g.emptyText || '暂无记录' }}</div>
+              <div v-if="g.fields && g.fields.length" class="stage-modal__fields">
+                <div v-for="(f, fi) in g.fields" :key="'f'+fi" class="stage-modal__field" :class="{ 'stage-modal__field--full': f.full }">
+                  <span class="stage-modal__label">{{ f.label }}</span>
+                  <span class="stage-modal__value">{{ f.value }}</span>
+                </div>
+              </div>
+              <div v-if="g.entries && g.entries.length" class="stage-modal__entries">
+                <div v-for="e in g.entries" :key="e.key" class="stage-modal__entry">
+                  <div class="stage-modal__entry-head">
+                    <span class="stage-modal__entry-title">{{ e.title }}</span>
+                    <el-tag v-if="e.tag" size="small" effect="plain">{{ e.tag }}</el-tag>
+                  </div>
+                  <div v-if="e.text" class="stage-modal__entry-text">{{ e.text }}</div>
+                  <div v-if="e.fields && e.fields.length" class="stage-modal__fields">
+                    <div v-for="(f, fi) in e.fields" :key="'ef'+fi" class="stage-modal__field" :class="{ 'stage-modal__field--full': f.full }">
+                      <span class="stage-modal__label">{{ f.label }}</span>
+                      <span class="stage-modal__value">{{ f.value }}</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </template>
+          <template v-if="stageModalData.guide?.items?.length">
+            <div class="stage-modal__section stage-modal__section--guide">需要填写 / 完成的内容</div>
+            <ul class="stage-modal__guide">
+              <li v-for="(item, i) in stageModalData.guide.items" :key="'g'+i" class="stage-modal__guide-item">
+                <span class="stage-modal__bullet" :class="{ 'stage-modal__bullet--must': item.must }">{{ item.must ? '*' : '•' }}</span>
+                <div class="stage-modal__guide-body">
+                  <div class="stage-modal__guide-title">{{ item.title }}</div>
+                  <div v-if="item.desc" class="stage-modal__guide-desc">{{ item.desc }}</div>
+                </div>
+              </li>
+            </ul>
+          </template>
+        </template>
+        <div v-else-if="!stageModalLoading" class="stage-modal__empty">暂无阶段信息</div>
+      </div>
+      <template #footer>
+        <el-button type="primary" @click="stageModalVisible = false">知道了</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 发起督办弹窗 -->
+    <el-dialog v-model="dispatchVisible" title="发起督办" width="600px" append-to-body destroy-on-close>
+      <el-form label-width="90px">
+        <el-form-item label="标题"><el-input v-model="dispatchForm.title" maxlength="200" show-word-limit /></el-form-item>
+        <el-form-item label="内容"><el-input v-model="dispatchForm.content" type="textarea" :rows="3" /></el-form-item>
+        <el-form-item label="负责人">
+          <el-select v-model="dispatchForm.ownerName" filterable placeholder="请选择负责人" style="width: 100%">
+            <el-option v-for="o in dispatchOwnerOptions" :key="o.value" :label="o.label" :value="o.value" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="截止日期"><el-date-picker v-model="dispatchForm.dueDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" /></el-form-item>
+        <el-form-item label="优先级">
+          <el-select v-model="dispatchForm.priority" style="width: 100%">
+            <el-option label="普通" value="NORMAL" />
+            <el-option label="高" value="HIGH" />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="dispatchVisible = false">取消</el-button>
+        <el-button type="primary" :loading="dispatchSaving" @click="submitDispatch">提交督办</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { computed, onMounted, reactive, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
-import { get } from '@/api/http'
+import { get, post } from '@/api/http'
 import { fmtAmount, fmtDate, fmtTime, systemColor, systemName, severityLabel } from '@/utils/format'
 
 const route = useRoute()
+const router = useRouter()
 
 const loading = ref(false)
 const activeTab = ref('timeline')
@@ -362,6 +523,7 @@ const chainDetail = ref<any>(null)
 
 const eventVisible = ref(false)
 const eventDetail = ref<any>(null)
+
 
 function bizOptionLabel(b: any) {
   const name = b.bizName || b.bizKey || ''
@@ -449,6 +611,7 @@ async function loadChains() {
 function onTabChange(name: any) {
   if (name === 'timeline') loadTimeline(true)
   else if (name === 'chains') loadChains()
+  else if (name === 'ordered') loadOrdered(true)
 }
 
 async function openChain(row: any) {
@@ -518,6 +681,197 @@ function hasMeta(ev: any) {
   return Boolean(ev.bizName || ev.customerName || ev.bizTypeLabel || ev.phase || ev.actor || ev.ownerName)
 }
 
+const orderedKeyword = ref('')
+const orderedLoading = ref(false)
+const orderedList = ref<any[]>([])
+const orderedTotal = ref(0)
+const orderedPage = ref(1)
+const orderedSize = 20
+const stageAxisVisible = ref(false)
+const stageAxisBiz = ref<any>(null)
+
+const pagedOrdered = computed(() => {
+  const start = (orderedPage.value - 1) * orderedSize
+  return orderedList.value.slice(start, start + orderedSize)
+})
+
+async function loadOrdered() {
+  orderedLoading.value = true
+  try {
+    const res = await get<any>('/axis/stageboard', { keyword: orderedKeyword.value })
+    orderedList.value = res?.items || []
+    orderedTotal.value = res?.total ?? orderedList.value.length
+    orderedPage.value = 1
+    if (res?.errors?.length) {
+      ElMessage.warning(res.errors.map((e: any) => `${systemName(e.system)}：${e.message}`).join('；'))
+    }
+  } catch (e: any) {
+    ElMessage.error(e?.message || '加载项目阶段轴失败')
+  } finally {
+    orderedLoading.value = false
+  }
+}
+
+const stageModalVisible = ref(false)
+const stageModalLoading = ref(false)
+const stageModalData = ref<any>(null)
+const stageModalStage = ref<any>(null)
+const stageModalBiz = ref<any>(null)
+
+const dispatchVisible = ref(false)
+const dispatchSaving = ref(false)
+const dispatchForm = reactive({ title: '', content: '', ownerName: '', dueDate: '', priority: 'NORMAL' })
+
+const STAGE_STATE_LABEL: Record<number, string> = {
+  0: '业务信息', 2: '需求评估', 10: '现场踏勘', 11: '水质分析与工艺方案编制', 3: '方案报价',
+  4: '商务谈判', 5: '赢单签约', 13: '生产中', 7: '履约交付', 8: '回款完结', 12: '售后服务',
+}
+
+function openStageView(b: any) {
+  stageAxisBiz.value = b
+  stageModalStage.value = null
+  stageModalVisible.value = false
+  stageAxisVisible.value = true
+}
+
+const stageModalTitle = computed(() => {
+  const st = stageModalStage.value
+  if (!st) return '阶段记录与待填写内容'
+  return `「${st.label}」阶段记录与待填写内容`
+})
+
+const stageModalState = computed(() => {
+  const st = stageModalStage.value
+  if (!st) return ''
+  if (st.afterSale) return st.done ? '售后已完成' : '售后维修中'
+  if (st.done) return '已完成'
+  if (st.current) return '当前阶段'
+  if (st.skipped) return '已跳过'
+  return '未开始'
+})
+
+const stageModalStateType = computed(() => {
+  const s = stageModalState.value
+  if (s === '已完成' || s === '售后已完成') return 'success'
+  if (s === '当前阶段' || s === '售后维修中') return 'warning'
+  return 'info'
+})
+
+function hasModalData(g: any) {
+  return !!((g.fields && g.fields.length) || (g.entries && g.entries.length))
+}
+
+async function openStageNode(b: any, st: any, idx: number) {
+  stageModalStage.value = st
+  stageModalBiz.value = b
+  stageModalData.value = null
+  stageModalVisible.value = true
+  stageModalLoading.value = true
+  try {
+    // 节点属于哪个系统：st.system（MIXED 行的 EPC 节点用 epcKey）
+    const sys = String(st.system || b.system || 'CRM').toUpperCase()
+    const bizKey = sys === 'EPC' ? (b.epcKey || b.key) : (b.key)
+    const params: any = { bizKey, system: sys }
+    if (sys === 'EPC') {
+      params.stageCode = st.code || st.key
+    } else {
+      // CRM 数字阶段（0/2/10…）与报价节点代码（QUOTE_xxx）统一按字符串传，后端再区分
+      const c = st.code != null ? st.code : st.key
+      params.stage = c != null ? String(c) : null
+    }
+    const res = await get<any>('/axis/stage-record', params)
+    if (stageModalStage.value === st) {
+      stageModalData.value = res || null
+    }
+  } catch (e: any) {
+    ElMessage.error(e?.message || '加载阶段记录失败')
+  } finally {
+    stageModalLoading.value = false
+  }
+}
+
+function goPage(path: string) {
+  stageAxisVisible.value = false
+  router.push(path)
+}
+
+const dispatchOwnerOptions = ref<any[]>([])
+const DISPATCH_OWNER_SOURCES = [
+  { system: 'CRM', dept: 'SALES', label: '销售部' },
+  { system: 'TECH', dept: 'TECH', label: '技术部' },
+  { system: 'EPC', dept: 'EPC', label: '工程部' },
+]
+
+async function loadDispatchOwners() {
+  const seen = new Set<string>()
+  const options: any[] = []
+  for (const src of DISPATCH_OWNER_SOURCES) {
+    try {
+      const res = await get<any>('/feedback/targets', { system: src.system })
+      const users = res?.users || res?.items || []
+      for (const u of users) {
+        const name = String(u.name ?? u.nickname ?? u.realName ?? u.username ?? u.label ?? '').trim()
+        if (!name || seen.has(name)) continue
+        seen.add(name)
+        const role = String(u.role ?? '').trim()
+        options.push({ value: name, label: role ? `${name}（${role}）` : name })
+      }
+    } catch {
+      // 该系统不可用则跳过
+    }
+  }
+  dispatchOwnerOptions.value = options
+}
+
+function openDispatchDialog() {
+  const b = stageAxisBiz.value || {}
+  dispatchForm.title = `${b.bizName || b.key || ''} · ${b.currentStageLabel || '督办'}`
+  dispatchForm.content = ''
+  dispatchForm.ownerName = ''
+  dispatchForm.dueDate = ''
+  dispatchForm.priority = 'NORMAL'
+  dispatchVisible.value = true
+  if (!dispatchOwnerOptions.value.length) loadDispatchOwners()
+}
+
+async function submitDispatch() {
+  if (!dispatchForm.title || !dispatchForm.title.trim()) {
+    ElMessage.warning('请填写督办标题')
+    return
+  }
+  dispatchSaving.value = true
+  try {
+    await post('/dispatches', {
+      title: dispatchForm.title.trim(),
+      content: dispatchForm.content,
+      ownerName: dispatchForm.ownerName,
+      dueDate: dispatchForm.dueDate || null,
+      priority: dispatchForm.priority,
+    })
+    ElMessage.success('督办已创建')
+    dispatchVisible.value = false
+  } catch (e: any) {
+    ElMessage.error(e?.message || '创建督办失败')
+  } finally {
+    dispatchSaving.value = false
+  }
+}
+
+const SOURCE_BASE: Record<string, string> = {
+  CRM: 'http://localhost:5174',
+  EPC: 'http://localhost:5175',
+}
+
+function openSourceSystem() {
+  const b = stageAxisBiz.value || {}
+  const sys = String(b.system || 'CRM').toUpperCase()
+  const base = SOURCE_BASE[sys] || ''
+  const url = sys === 'EPC'
+    ? `${base}/project/${b.epcProjectId || ''}`
+    : `${base}/m04/followup-business`
+  window.open(url, '_blank')
+}
+
 async function reload() {
   loading.value = true
   try {
@@ -526,11 +880,18 @@ async function reload() {
     loading.value = false
   }
   if (activeTab.value === 'chains') loadChains()
+  else if (activeTab.value === 'ordered') {
+    const viewKey = stageAxisBiz.value?.key
+    await loadOrdered()
+    if (viewKey && stageAxisVisible.value) {
+      stageAxisBiz.value = orderedList.value.find((b: any) => b.key === viewKey) || stageAxisBiz.value
+    }
+  }
 }
 
 onMounted(async () => {
   const q = String(route.query.tab || '')
-  if (['timeline', 'lanes', 'chains'].includes(q)) {
+  if (['timeline', 'lanes', 'chains', 'ordered'].includes(q)) {
     activeTab.value = q === 'lanes' ? 'timeline' : q
   }
   await Promise.all([loadOptions(), loadSummary()])
@@ -725,6 +1086,307 @@ onMounted(async () => {
 .tl-card__summary {
   margin-top: 4px;
   line-height: 1.5;
+}
+.ordered-wrap {
+  min-height: 200px;
+}
+.ordered-biz {
+  border: 1px solid var(--boss-border);
+  border-radius: 12px;
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  background: #fff;
+}
+.ordered-biz__head {
+  cursor: pointer;
+  margin-bottom: 10px;
+}
+.ordered-biz__name {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: #1d2939;
+}
+.ordered-biz__meta {
+  margin-top: 3px;
+  display: flex;
+  gap: 4px 14px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: #98a2b3;
+}
+.stage-chain {
+  display: flex;
+  align-items: flex-start;
+  gap: 0;
+  margin-top: 8px;
+  padding: 4px 2px 2px;
+  overflow-x: auto;
+}
+.stage-chain .chain-node {
+  position: relative;
+  flex: 1 0 0;
+  min-width: 70px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  color: #9ca3af;
+}
+.stage-chain .chain-node:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  top: 13px;
+  left: calc(50% + 17px);
+  width: calc(100% - 34px);
+  height: 2px;
+  background: #e5e7eb;
+  z-index: 0;
+}
+.stage-chain .chain-node.done:not(:last-child)::after {
+  background: #67c23a;
+}
+.stage-chain .chain-node .dot {
+  position: relative;
+  z-index: 1;
+  width: 26px;
+  height: 26px;
+  line-height: 26px;
+  text-align: center;
+  border-radius: 50%;
+  border: 1px solid #d1d5db;
+  background: #f9fafb;
+  color: #9ca3af;
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 7px;
+  transition: all 0.2s ease;
+}
+.stage-chain .chain-node.done .dot {
+  border-color: #67c23a;
+  background: #f0f9eb;
+  color: #67c23a;
+}
+.stage-chain .chain-node.current .dot {
+  border-color: #409eff;
+  background: #409eff;
+  color: #fff;
+  box-shadow: 0 0 0 3px rgba(64, 158, 255, 0.16);
+}
+.stage-chain .chain-node.current .chain-label {
+  color: #409eff;
+  font-weight: 600;
+}
+.stage-chain .chain-node.done .chain-label {
+  color: #4b5563;
+}
+.stage-chain .chain-node.skipped .dot {
+  border-color: #d1d5db;
+  background: #f3f4f6;
+  color: #9ca3af;
+  box-shadow: none;
+  font-size: 11px;
+}
+.stage-chain .chain-node.skipped .chain-label {
+  color: #9ca3af;
+  font-weight: 400;
+}
+.stage-chain .chain-node.after-sale-node.current .dot {
+  border-color: #e6a23c;
+  background: #e6a23c;
+  box-shadow: 0 0 0 3px rgba(230, 162, 60, 0.18);
+}
+.stage-chain .chain-node.after-sale-node.current .chain-label {
+  color: #d48806;
+}
+.stage-chain .chain-node.after-sale-node.current:not(:last-child)::after {
+  background: #e5e7eb;
+}
+.stage-chain .chain-node.after-sale-node.done .dot {
+  border-color: #67c23a;
+  background: #f0f9eb;
+  color: #67c23a;
+}
+.stage-chain .chain-node.skipped:not(:last-child)::after {
+  background: #e5e7eb;
+}
+.stage-chain .chain-node:hover .dot {
+  transform: scale(1.08);
+}
+.stage-chain .chain-node.skipped:hover .dot {
+  transform: none;
+}
+.stage-chain .chain-label {
+  min-height: 34px;
+  font-size: 13px;
+  text-align: center;
+  line-height: 1.35;
+  padding: 0 2px;
+  word-break: break-word;
+}
+.stage-chain .stage-clickable {
+  cursor: pointer;
+}
+.stage-view-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.stage-view-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: #1d2939;
+}
+.stage-view-meta {
+  margin-bottom: 10px;
+}
+.stage-axis-card {
+  border-radius: 12px;
+}
+.stage-axis-card__title {
+  font-size: 14px;
+  font-weight: 700;
+  color: #1d2939;
+  margin-bottom: 4px;
+}
+
+.stage-chain .chain-node.selected .dot {
+  box-shadow: 0 0 0 3px rgba(64, 158, 255, 0.28);
+}
+.stage-gm-bar {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--boss-border);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.stage-modal {
+  min-height: 120px;
+}
+.stage-modal__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+.stage-modal__summary {
+  color: #475467;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.stage-modal__section {
+  font-size: 14px;
+  font-weight: 700;
+  color: #1d2939;
+  margin: 14px 0 8px;
+}
+.stage-modal__section--guide {
+  margin-top: 18px;
+}
+.stage-modal__empty {
+  color: #98a2b3;
+  font-size: 12.5px;
+  padding: 4px 0;
+}
+.stage-modal__group {
+  border: 1px solid var(--boss-border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  background: #fff;
+}
+.stage-modal__group-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #1d2939;
+  margin-bottom: 6px;
+}
+.stage-modal__fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 18px;
+  font-size: 13px;
+}
+.stage-modal__field {
+  display: flex;
+  gap: 8px;
+}
+.stage-modal__field--full {
+  grid-column: 1 / -1;
+}
+.stage-modal__label {
+  color: #667085;
+  flex: none;
+  min-width: 82px;
+}
+.stage-modal__value {
+  color: #1d2939;
+  word-break: break-all;
+}
+.stage-modal__entries {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.stage-modal__entry {
+  border: 1px solid #eef1f6;
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: #fafcff;
+}
+.stage-modal__entry-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.stage-modal__entry-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1d2939;
+}
+.stage-modal__entry-text {
+  font-size: 12.5px;
+  color: #475467;
+  margin-bottom: 4px;
+}
+.stage-modal__guide {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.stage-modal__guide-item {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+.stage-modal__bullet {
+  color: #98a2b3;
+  font-weight: 700;
+  line-height: 20px;
+}
+.stage-modal__bullet--must {
+  color: #ef4444;
+}
+.stage-modal__guide-body {
+  flex: 1;
+  min-width: 0;
+}
+.stage-modal__guide-title {
+  font-size: 13.5px;
+  color: #1d2939;
+  font-weight: 600;
+  line-height: 20px;
+}
+.stage-modal__guide-desc {
+  font-size: 12.5px;
+  color: #667085;
+  line-height: 1.5;
+  margin-top: 2px;
 }
 @media (max-width: 900px) {
   .summary-grid {

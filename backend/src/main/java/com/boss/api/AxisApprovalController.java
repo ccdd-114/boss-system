@@ -72,6 +72,33 @@ public class AxisApprovalController {
         return ApiResponse.ok(axisService.summary());
     }
 
+    /** 有序总轴：某条业务的全部节点按发生时间升序返回。 */
+    @GetMapping("/axis/business")
+    public Map<String, Object> business(@RequestParam("bizKey") String bizKey) {
+        return ApiResponse.ok(axisService.business(bizKey));
+    }
+
+    /** 节点详情。 */
+    @GetMapping("/axis/node/{id}")
+    public Map<String, Object> node(@PathVariable("id") long id) {
+        return ApiResponse.ok(axisService.node(id));
+    }
+
+    /** 项目阶段轴：销售阶段 + EPC 阶段合成一条整轴（节点名沿用两系统阶段名）。 */
+    @GetMapping("/axis/stageboard")
+    public Map<String, Object> stageBoard(@RequestParam(required = false) String keyword) {
+        return ApiResponse.ok(axisService.stageBoard(keyword));
+    }
+
+    /** 阶段记录与待填写内容（弹窗用）：转发到 CRM/EPC 适配器。 */
+    @GetMapping("/axis/stage-record")
+    public Map<String, Object> stageRecord(@RequestParam("bizKey") String bizKey,
+                                           @RequestParam(required = false) String stage,
+                                           @RequestParam(required = false) String stageCode,
+                                           @RequestParam(required = false, defaultValue = "CRM") String system) {
+        return ApiResponse.ok(axisService.stageRecord(bizKey, stage, stageCode, system));
+    }
+
     @GetMapping("/approvals")
     public Map<String, Object> approvals(@RequestParam(required = false) String status,
                                          @RequestParam(required = false) String type,
