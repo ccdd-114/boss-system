@@ -62,6 +62,102 @@ public class SignClient {
         return execute(system, "POST", path, Map.of(), JsonUtil.toJson(envelope));
     }
 
+    /** 扁平 POST：body 直接是 data（不包 request_id/source_system/data 信封），供 CRM 协作群等接口使用。 */
+    public JsonNode postFlat(String system, String path, Map<String, Object> data) {
+        return execute(system, "POST", path, Map.of(), JsonUtil.toJson(data == null ? Map.of() : data));
+    }
+
+    /** 下载结果：字节 + 文件名 + 内容类型。 */
+    public record DownloadResult(byte[] bytes, String fileName, String contentType) {
+    }
+
+    /**
+     * 带签名 POST 下载文件（body 为扁平 JSON，如 CRM 的 deliverables/download、协作群附件下载）。
+     * system 用 "CRM"/"EPC"，path 传完整路径（如 /integration/v1/deliverables/download）。
+     * 失败返回 null。
+     */
+    public DownloadResult downloadPost(String system, String path, Map<String, Object> flatBody) {
+        BossProperties.Endpoint endpoint = endpointOf(system);
+        if (endpoint == null || endpoint.getBaseUrl() == null || endpoint.getBaseUrl().isBlank()) {
+            return null;
+        }
+        String secret = endpoint.getSecret();
+        if (secret == null || secret.isBlank()) {
+            return null;
+        }
+        String base = endpoint.getBaseUrl().endsWith("/")
+                ? endpoint.getBaseUrl().substring(0, endpoint.getBaseUrl().length() - 1)
+                : endpoint.getBaseUrl();
+        String remotePath = path.startsWith("/boss") ? "/integration/v1" + path : path;
+        byte[] bodyBytes = JsonUtil.toJson(flatBody == null ? Map.of() : flatBody).getBytes(StandardCharsets.UTF_8);
+        String ts = String.valueOf(System.currentTimeMillis());
+        String signature = sign(secret, APP_ID, ts, bodyBytes);
+        try {
+            HttpRequest req = HttpRequest.newBuilder(URI.create(base + remotePath))
+                    .timeout(Duration.ofMillis(Math.max(1000, props.getIntegration().getTimeoutMs())))
+                    .header("X-App-Id", APP_ID)
+                    .header("X-Timestamp", ts)
+                    .header("X-Signature", signature)
+                    .header("Content-Type", "application/json; charset=UTF-8")
+                    .header("Accept", "*/*")
+                    .POST(HttpRequest.BodyPublishers.ofByteArray(bodyBytes))
+                    .build();
+            HttpResponse<byte[]> resp = http.send(req, HttpResponse.BodyHandlers.ofByteArray());
+            if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
+                log.warn("[boss-sign] {} {} download HTTP {}", system, path, resp.statusCode());
+                return null;
+            }
+            String ct = resp.headers().firstValue("Content-Type").orElse("application/octet-stream");
+            String cd = resp.headers().firstValue("Content-Disposition").orElse("");
+            String fileName = parseFileName(cd);
+            if ((fileName == null || fileName.isBlank())) {
+                fileName = resp.headers().firstValue("X-File-Name").orElse("file");
+            }
+            return new DownloadResult(resp.body(), fileName, ct);
+        } catch (Exception e) {
+            log.warn("[boss-sign] {} {} download 异常: {}", system, path, e.getMessage());
+            return null;
+        }
+    }
+
+    /** 从 Content-Disposition 解析文件名（支持 filename*=UTF-8''xxx 与 filename="xxx"）。 */
+    public static String parseFileName(String cd) {
+        if (cd == null || cd.isBlank()) {
+            return null;
+        }
+        try {
+            int i = cd.indexOf("filename*=");
+            if (i >= 0) {
+                String rest = cd.substring(i + "filename*=".length());
+                int semi = rest.indexOf(';');
+                if (semi >= 0) {
+                    rest = rest.substring(0, semi);
+                }
+                int q = rest.indexOf("''");
+                if (q >= 0) {
+                    rest = rest.substring(q + 2);
+                }
+                return java.net.URLDecoder.decode(rest.trim(), StandardCharsets.UTF_8);
+            }
+            int j = cd.indexOf("filename=");
+            if (j >= 0) {
+                String rest = cd.substring(j + "filename=".length());
+                int semi = rest.indexOf(';');
+                if (semi >= 0) {
+                    rest = rest.substring(0, semi);
+                }
+                rest = rest.trim();
+                if (rest.startsWith("\"") && rest.endsWith("\"") && rest.length() >= 2) {
+                    rest = rest.substring(1, rest.length() - 1);
+                }
+                return java.net.URLDecoder.decode(rest, StandardCharsets.UTF_8);
+            }
+            return null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     private JsonNode execute(String system, String method, String path, Map<String, String> query, String body) {
         BossProperties.Endpoint endpoint = endpointOf(system);
         if (endpoint == null || endpoint.getBaseUrl() == null || endpoint.getBaseUrl().isBlank()) {

@@ -384,6 +384,7 @@
             <el-button size="small" @click="goPage('/approvals')">审批中心</el-button>
             <el-button size="small" type="primary" @click="openDispatchDialog">发起督办</el-button>
             <el-button size="small" @click="openSourceSystem">打开源系统</el-button>
+            <el-button size="small" @click="openAllAttachments">项目附件资料</el-button>
             <el-button size="small" @click="goPage('/announcements')">公告中心</el-button>
             <el-button size="small" @click="goPage('/feedback')">留言反馈</el-button>
           </div>
@@ -391,54 +392,66 @@
       </template>
     </el-drawer>
 
-    <!-- 阶段记录弹窗（对齐销售系统「阶段记录与待填写内容」） -->
-    <el-dialog v-model="stageModalVisible" :title="stageModalTitle" width="760px" append-to-body destroy-on-close>
+    <!-- 阶段记录弹窗（对齐 EPC「阶段资料」：只展示该阶段已完成资料，逐条折叠、点开看详情） -->
+    <el-dialog v-model="stageModalVisible" :title="stageModalTitle" width="860px" append-to-body destroy-on-close>
       <div v-loading="stageModalLoading" class="stage-modal">
         <template v-if="stageModalData">
           <div class="stage-modal__head">
             <el-tag v-if="stageModalState" size="small" :type="stageModalStateType">{{ stageModalState }}</el-tag>
             <span v-if="stageModalData.guide?.summary" class="stage-modal__summary">{{ stageModalData.guide.summary }}</span>
           </div>
-          <div class="stage-modal__section">已填写记录</div>
+          <div class="stage-modal__section">
+            已完成内容
+            <span v-if="modalIsEpItemOnly" class="stage-modal__section-tip">（当前阶段无独立记录，以下为项目级资料）</span>
+          </div>
           <div v-if="!(stageModalData.record?.groups || []).length" class="stage-modal__empty">暂无记录</div>
           <template v-else>
             <div v-for="g in stageModalData.record.groups" :key="g.key" class="stage-modal__group">
               <div class="stage-modal__group-title">{{ g.title }}</div>
-              <div v-if="!hasModalData(g)" class="stage-modal__empty">{{ g.emptyText || '暂无记录' }}</div>
-              <div v-if="g.fields && g.fields.length" class="stage-modal__fields">
-                <div v-for="(f, fi) in g.fields" :key="'f'+fi" class="stage-modal__field" :class="{ 'stage-modal__field--full': f.full }">
-                  <span class="stage-modal__label">{{ f.label }}</span>
-                  <span class="stage-modal__value">{{ f.value }}</span>
-                </div>
-              </div>
-              <div v-if="g.entries && g.entries.length" class="stage-modal__entries">
-                <div v-for="e in g.entries" :key="e.key" class="stage-modal__entry">
-                  <div class="stage-modal__entry-head">
-                    <span class="stage-modal__entry-title">{{ e.title }}</span>
+              <template v-if="g.entries && g.entries.length">
+                <div v-for="e in g.entries" :key="e.key" class="stage-modal__item">
+                  <div class="stage-modal__row" :class="{ 'stage-modal__row--open': isModalKeyOpen(g.key, e.key) }" @click="toggleModalKey(g.key, e.key)">
+                    <span class="stage-modal__caret">{{ isModalKeyOpen(g.key, e.key) ? '▾' : '▸' }}</span>
+                    <span class="stage-modal__row-title">{{ e.title }}</span>
                     <el-tag v-if="e.tag" size="small" effect="plain">{{ e.tag }}</el-tag>
+                    <span v-if="e.download" class="stage-modal__dl" @click.stop="downloadByMeta(e.download, e.title)">下载</span>
+                    <span class="stage-modal__row-arrow">{{ isModalKeyOpen(g.key, e.key) ? '收起' : '详情' }}</span>
                   </div>
-                  <div v-if="e.text" class="stage-modal__entry-text">{{ e.text }}</div>
-                  <div v-if="e.fields && e.fields.length" class="stage-modal__fields">
-                    <div v-for="(f, fi) in e.fields" :key="'ef'+fi" class="stage-modal__field" :class="{ 'stage-modal__field--full': f.full }">
+                  <div v-if="isModalKeyOpen(g.key, e.key)" class="stage-modal__detail">
+                    <div v-if="e.text" class="stage-modal__entry-text">{{ e.text }}</div>
+                    <div v-if="e.fields && e.fields.length" class="stage-modal__fields">
+                      <div v-for="(f, fi) in e.fields" :key="'ef'+fi" class="stage-modal__field" :class="{ 'stage-modal__field--full': f.full }">
+                        <span class="stage-modal__label">{{ f.label }}</span>
+                        <span class="stage-modal__value">{{ f.value }}</span>
+                      </div>
+                    </div>
+                    <div v-if="e.attachments && e.attachments.length" class="stage-modal__att-list">
+                      <div v-for="(af, afi) in e.attachments" :key="'af'+afi" class="stage-modal__att-row">
+                        <span class="stage-modal__att-name">{{ af.name }}</span>
+                        <span v-if="af.download" class="stage-modal__dl" @click.stop="downloadByMeta(af.download, af.name)">下载</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </template>
+              <template v-else-if="g.fields && g.fields.length">
+                <div class="stage-modal__row" :class="{ 'stage-modal__row--open': isModalKeyOpen(g.key, 'fields') }" @click="toggleModalKey(g.key, 'fields')">
+                  <span class="stage-modal__caret">{{ isModalKeyOpen(g.key, 'fields') ? '▾' : '▸' }}</span>
+                  <span class="stage-modal__row-title">{{ g.title }}</span>
+                  <span class="stage-modal__row-count">{{ g.fields.length }} 项</span>
+                  <span class="stage-modal__row-arrow">{{ isModalKeyOpen(g.key, 'fields') ? '收起' : '展开' }}</span>
+                </div>
+                <div v-if="isModalKeyOpen(g.key, 'fields')" class="stage-modal__detail">
+                  <div class="stage-modal__fields">
+                    <div v-for="(f, fi) in g.fields" :key="'f'+fi" class="stage-modal__field" :class="{ 'stage-modal__field--full': f.full }">
                       <span class="stage-modal__label">{{ f.label }}</span>
                       <span class="stage-modal__value">{{ f.value }}</span>
                     </div>
                   </div>
                 </div>
-              </div>
+              </template>
+              <div v-else class="stage-modal__empty">{{ g.emptyText || '暂无记录' }}</div>
             </div>
-          </template>
-          <template v-if="stageModalData.guide?.items?.length">
-            <div class="stage-modal__section stage-modal__section--guide">需要填写 / 完成的内容</div>
-            <ul class="stage-modal__guide">
-              <li v-for="(item, i) in stageModalData.guide.items" :key="'g'+i" class="stage-modal__guide-item">
-                <span class="stage-modal__bullet" :class="{ 'stage-modal__bullet--must': item.must }">{{ item.must ? '*' : '•' }}</span>
-                <div class="stage-modal__guide-body">
-                  <div class="stage-modal__guide-title">{{ item.title }}</div>
-                  <div v-if="item.desc" class="stage-modal__guide-desc">{{ item.desc }}</div>
-                </div>
-              </li>
-            </ul>
           </template>
         </template>
         <div v-else-if="!stageModalLoading" class="stage-modal__empty">暂无阶段信息</div>
@@ -737,12 +750,14 @@ function openStageView(b: any) {
 const stageModalTitle = computed(() => {
   const st = stageModalStage.value
   if (!st) return '阶段记录与待填写内容'
+  if (st.key === 'ALL_ATTACHMENTS' || st.label === '项目附件资料') return '项目附件资料'
   return `「${st.label}」阶段记录与待填写内容`
 })
 
 const stageModalState = computed(() => {
   const st = stageModalStage.value
   if (!st) return ''
+  if (st.label === '项目附件资料') return ''
   if (st.afterSale) return st.done ? '售后已完成' : '售后维修中'
   if (st.done) return '已完成'
   if (st.current) return '当前阶段'
@@ -757,25 +772,44 @@ const stageModalStateType = computed(() => {
   return 'info'
 })
 
-function hasModalData(g: any) {
-  return !!((g.fields && g.fields.length) || (g.entries && g.entries.length))
+/** 折叠列表的展开状态：key = `groupKey::entryKey`，默认全部收起，点一行展开详情。 */
+const expandedModalKeys = ref<Record<string, boolean>>({})
+
+function isModalKeyOpen(groupKey: any, entryKey: any) {
+  return !!expandedModalKeys.value[`${groupKey}::${entryKey}`]
 }
+
+function toggleModalKey(groupKey: any, entryKey: any) {
+  const k = `${groupKey}::${entryKey}`
+  expandedModalKeys.value = { ...expandedModalKeys.value, [k]: !expandedModalKeys.value[k] }
+}
+
+/** 当前弹窗是否为「EPC 节点只剩项目级资料」的情形（用于顶部提示）。 */
+const modalIsEpItemOnly = computed(() => {
+  if (!stageModalData.value) return false
+  const sys = String(stageModalStage.value?.system || '').toUpperCase()
+  if (sys !== 'EPC') return false
+  const groups = stageModalData.value?.record?.groups || []
+  const keys = groups.map((g: any) => g?.key)
+  return keys.length > 0 && keys.every((k: any) => k === 'project' || k === 'attachments')
+})
 
 async function openStageNode(b: any, st: any, idx: number) {
   stageModalStage.value = st
   stageModalBiz.value = b
   stageModalData.value = null
+  expandedModalKeys.value = {}
   stageModalVisible.value = true
   stageModalLoading.value = true
   try {
     // 节点属于哪个系统：st.system（MIXED 行的 EPC 节点用 epcKey）
     const sys = String(st.system || b.system || 'CRM').toUpperCase()
     const bizKey = sys === 'EPC' ? (b.epcKey || b.key) : (b.key)
-    const params: any = { bizKey, system: sys }
+    const params: any = { bizKey, system: sys, isCurrent: !!st.current }
     if (sys === 'EPC') {
       params.stageCode = st.code || st.key
     } else {
-      // CRM 数字阶段（0/2/10…）与报价节点代码（QUOTE_xxx）统一按字符串传，后端再区分
+      // CRM 数字阶段（0/2/10…）与折叠后的报价节点（QUOTE）统一按字符串传，后端再区分
       const c = st.code != null ? st.code : st.key
       params.stage = c != null ? String(c) : null
     }
@@ -793,6 +827,71 @@ async function openStageNode(b: any, st: any, idx: number) {
 function goPage(path: string) {
   stageAxisVisible.value = false
   router.push(path)
+}
+
+/** 抽屉里的「项目附件资料」入口：打开弹窗，展示该 EPC 项目的全部附件（不按阶段过滤）。 */
+async function openAllAttachments() {
+  const b = stageAxisBiz.value
+  if (!b) return
+  const bizKey = b.epcKey || b.key
+  if (!bizKey) return
+  stageModalStage.value = { label: '项目附件资料', system: 'EPC' } as any
+  stageModalBiz.value = b
+  stageModalData.value = null
+  expandedModalKeys.value = {}
+  stageModalVisible.value = true
+  stageModalLoading.value = true
+  try {
+    const res = await get<any>('/axis/stage-record', { bizKey, system: 'EPC', stageCode: 'ALL_ATTACHMENTS' })
+    stageModalData.value = res || null
+  } catch (e: any) {
+    ElMessage.error(e?.message || '加载项目附件资料失败')
+  } finally {
+    stageModalLoading.value = false
+  }
+}
+
+/** 资料下载：按 entry 的 download 标识调 boss 下载代理，取 blob 触发浏览器保存。 */
+async function downloadByMeta(meta: any, fallbackName?: string) {
+  if (!meta || !meta.kind) return
+  const params = new URLSearchParams()
+  params.set('kind', String(meta.kind))
+  ;['projectId', 'attachmentId', 'docId', 'orderId', 'voucherId', 'archiveId'].forEach((k) => {
+    if (meta[k] !== undefined && meta[k] !== null && meta[k] !== '') params.set(k, String(meta[k]))
+  })
+  const token = localStorage.getItem('boss_token') || ''
+  try {
+    const res = await fetch('/boss/admin-api/axis/download?' + params.toString(), {
+      headers: { Authorization: 'Bearer ' + token },
+    })
+    if (!res.ok) {
+      // 失败时后端返回 JSON 错误
+      let msg = '下载失败'
+      try {
+        const j = await res.json()
+        if (j?.msg) msg = j.msg
+      } catch { /* ignore */ }
+      ElMessage.error(msg)
+      return
+    }
+    const blob = await res.blob()
+    let fileName = fallbackName || 'file'
+    const cd = res.headers.get('Content-Disposition') || ''
+    const m = /filename\*=UTF-8''([^;]+)/i.exec(cd)
+    if (m && m[1]) {
+      try { fileName = decodeURIComponent(m[1]) } catch { fileName = m[1] }
+    }
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = fileName
+    document.body.appendChild(a)
+    a.click()
+    document.body.removeChild(a)
+    setTimeout(() => URL.revokeObjectURL(url), 10000)
+  } catch (e: any) {
+    ElMessage.error(e?.message || '下载失败')
+  }
 }
 
 const dispatchOwnerOptions = ref<any[]>([])
@@ -1281,8 +1380,11 @@ onMounted(async () => {
   color: #1d2939;
   margin: 14px 0 8px;
 }
-.stage-modal__section--guide {
-  margin-top: 18px;
+.stage-modal__section-tip {
+  margin-left: 6px;
+  font-size: 12px;
+  font-weight: 400;
+  color: #98a2b3;
 }
 .stage-modal__empty {
   color: #98a2b3;
@@ -1292,15 +1394,94 @@ onMounted(async () => {
 .stage-modal__group {
   border: 1px solid var(--boss-border);
   border-radius: 10px;
-  padding: 10px 12px;
-  margin-bottom: 10px;
+  padding: 8px 12px;
+  margin-bottom: 8px;
   background: #fff;
 }
 .stage-modal__group-title {
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 600;
   color: #1d2939;
   margin-bottom: 6px;
+}
+.stage-modal__caret {
+  color: #98a2b3;
+  font-size: 12px;
+  width: 12px;
+  flex: none;
+}
+.stage-modal__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  user-select: none;
+}
+.stage-modal__row:hover {
+  background: #f4f7fb;
+}
+.stage-modal__row--open {
+  background: #f0f6ff;
+}
+.stage-modal__row-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  color: #1d2939;
+  word-break: break-word;
+}
+.stage-modal__row-count {
+  flex: none;
+  font-size: 12px;
+  color: #98a2b3;
+}
+.stage-modal__row-arrow {
+  flex: none;
+  font-size: 12px;
+  color: #409eff;
+}
+.stage-modal__dl {
+  flex: none;
+  font-size: 12px;
+  color: #409eff;
+  padding: 0 6px;
+  border: 1px solid #c6e2ff;
+  border-radius: 4px;
+  cursor: pointer;
+  line-height: 18px;
+  background: #f4f9ff;
+}
+.stage-modal__dl:hover {
+  background: #409eff;
+  color: #fff;
+  border-color: #409eff;
+}
+.stage-modal__att-list {
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.stage-modal__att-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: #475467;
+}
+.stage-modal__att-name {
+  flex: 1;
+  min-width: 0;
+  word-break: break-all;
+}
+.stage-modal__detail {
+  margin: 2px 0 8px 20px;
+  padding: 8px 10px;
+  border-left: 2px solid #e5e9f0;
+  background: #fafcff;
+  border-radius: 0 8px 8px 0;
 }
 .stage-modal__fields {
   display: grid;
@@ -1324,69 +1505,10 @@ onMounted(async () => {
   color: #1d2939;
   word-break: break-all;
 }
-.stage-modal__entries {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.stage-modal__entry {
-  border: 1px solid #eef1f6;
-  border-radius: 8px;
-  padding: 8px 10px;
-  background: #fafcff;
-}
-.stage-modal__entry-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 4px;
-}
-.stage-modal__entry-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: #1d2939;
-}
 .stage-modal__entry-text {
   font-size: 12.5px;
   color: #475467;
   margin-bottom: 4px;
-}
-.stage-modal__guide {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.stage-modal__guide-item {
-  display: flex;
-  gap: 8px;
-  align-items: flex-start;
-}
-.stage-modal__bullet {
-  color: #98a2b3;
-  font-weight: 700;
-  line-height: 20px;
-}
-.stage-modal__bullet--must {
-  color: #ef4444;
-}
-.stage-modal__guide-body {
-  flex: 1;
-  min-width: 0;
-}
-.stage-modal__guide-title {
-  font-size: 13.5px;
-  color: #1d2939;
-  font-weight: 600;
-  line-height: 20px;
-}
-.stage-modal__guide-desc {
-  font-size: 12.5px;
-  color: #667085;
-  line-height: 1.5;
-  margin-top: 2px;
 }
 @media (max-width: 900px) {
   .summary-grid {

@@ -51,6 +51,15 @@ boss:
       base-url: ${BOSS_INTEGRATION_EPC_BASE_URL:http://127.0.0.1:8080/admin-api}
       secret: ${BOSS_INTEGRATION_SECRET_BOSS_TO_EPC:}
     timeout-ms: ${BOSS_INTEGRATION_TIMEOUT_MS:15000}
+    # CRM 协作群接口的 actor（CRM 的 crmUserId，需有权限读业务协作群；默认 2 = sales01 群主）
+    crm-group-reader-user-id: ${BOSS_CRM_GROUP_READER_USER_ID:2}
+    # EPC 业务接口（登录 EPC 读各阶段弹窗数据；不改 EPC，由 boss 侧实时拉取）
+    epc-biz:
+      base-url: ${BOSS_EPC_BIZ_BASE_URL:http://127.0.0.1:8080/admin-api}
+      username: ${BOSS_EPC_USERNAME:admin}
+      password: ${BOSS_EPC_PASSWORD:}
+      pm-username: ${BOSS_EPC_PM_USERNAME:PM0001}
+      pm-password: ${BOSS_EPC_PM_PASSWORD:}
   ai:
     base-url: ${BOSS_AI_BASE_URL:https://api.deepseek.com}
     api-key: ${BOSS_AI_API_KEY:}

@@ -30,6 +30,21 @@ public class BossProperties {
         private Endpoint tech = new Endpoint();
         private Endpoint epc = new Endpoint();
         private long timeoutMs = 15000;
+        /** CRM 协作群接口的 actor（必须有权限读业务协作群；默认 2 = sales01 群主）。 */
+        private long crmGroupReaderUserId = 2;
+        /** EPC 业务接口客户端（登录 EPC 读各阶段弹窗数据）。 */
+        private EpcBiz epcBiz = new EpcBiz();
+    }
+
+    @Data
+    public static class EpcBiz {
+        /** EPC 后端地址（含 /admin-api 上下文）。 */
+        private String baseUrl = "http://127.0.0.1:8080/admin-api";
+        private String username = "admin";
+        private String password = "";
+        /** 项目预算接口只允许项目经理/总经理查看 → 用 PM 账号读。 */
+        private String pmUsername = "PM0001";
+        private String pmPassword = "";
     }
 
     @Data

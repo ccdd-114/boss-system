@@ -1,9 +1,14 @@
 package com.boss.api;
 
 import com.boss.common.ApiResponse;
+import com.boss.integration.SignClient;
 import com.boss.service.ApprovalService;
 import com.boss.service.AxisService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -12,6 +17,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -95,8 +102,44 @@ public class AxisApprovalController {
     public Map<String, Object> stageRecord(@RequestParam("bizKey") String bizKey,
                                            @RequestParam(required = false) String stage,
                                            @RequestParam(required = false) String stageCode,
-                                           @RequestParam(required = false, defaultValue = "CRM") String system) {
-        return ApiResponse.ok(axisService.stageRecord(bizKey, stage, stageCode, system));
+                                           @RequestParam(required = false, defaultValue = "CRM") String system,
+                                           @RequestParam(required = false, defaultValue = "false") boolean isCurrent) {
+        return ApiResponse.ok(axisService.stageRecord(bizKey, stage, stageCode, system, isCurrent));
+    }
+
+    /**
+     * 资料下载代理：按前端传的 kind + 数值 id 调源系统（EPC/CRM）下载接口，返回文件字节。
+     * 只接受白名单 kind，路径由 boss 拼（不接受任意 URL）。
+     */
+    @GetMapping("/axis/download")
+    public ResponseEntity<?> download(@RequestParam("kind") String kind,
+                                      @RequestParam(required = false) Long projectId,
+                                      @RequestParam(required = false) Long attachmentId,
+                                      @RequestParam(required = false) Long docId,
+                                      @RequestParam(required = false) Long orderId,
+                                      @RequestParam(required = false) Long voucherId,
+                                      @RequestParam(required = false) Long archiveId) {
+        SignClient.DownloadResult r = axisService.downloadFile(kind, projectId, attachmentId, docId, orderId, voucherId, archiveId);
+        if (r == null || r.bytes() == null) {
+            return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(ApiResponse.error(502, "下载失败：源系统未返回文件"));
+        }
+        String encoded = URLEncoder.encode(r.fileName() == null ? "file" : r.fileName(), StandardCharsets.UTF_8)
+                .replace("+", "%20");
+        MediaType ct = MediaType.APPLICATION_OCTET_STREAM;
+        try {
+            if (r.contentType() != null && !r.contentType().isBlank()) {
+                ct = MediaType.parseMediaType(r.contentType());
+            }
+        } catch (Exception ignored) {
+            // 非法 Content-Type 退回 octet-stream
+        }
+        return ResponseEntity.ok()
+                .contentType(ct)
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename*=UTF-8''" + encoded)
+                .header(HttpHeaders.ACCESS_CONTROL_EXPOSE_HEADERS, HttpHeaders.CONTENT_DISPOSITION)
+                .body(r.bytes());
     }
 
     @GetMapping("/approvals")
