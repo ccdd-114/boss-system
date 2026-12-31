@@ -363,6 +363,15 @@
             <span v-if="stageAxisBiz.currentStageLabel">当前阶段：{{ stageAxisBiz.currentStageLabel }}</span>
           </div>
         </div>
+        <div v-if="stageBizInfo" class="drawer-section stage-biz-info">
+          <div class="stage-axis-card__title">{{ stageBizInfo.title || '业务基础信息' }}</div>
+          <div class="stage-biz-info__grid">
+            <div v-for="f in (stageBizInfo.fields || [])" :key="f.label" class="stage-biz-info__item">
+              <span class="stage-biz-info__label">{{ f.label }}</span>
+              <span class="stage-biz-info__value">{{ f.value ?? '—' }}</span>
+            </div>
+          </div>
+        </div>
         <div class="drawer-section">
           <div class="stage-axis-card__title">项目阶段</div>
           <div class="chain stage-chain">
@@ -499,7 +508,7 @@ const route = useRoute()
 const router = useRouter()
 
 const loading = ref(false)
-const activeTab = ref('timeline')
+const activeTab = ref('ordered')
 const summary = ref<any>({})
 
 const filters = reactive({
@@ -702,6 +711,8 @@ const orderedPage = ref(1)
 const orderedSize = 20
 const stageAxisVisible = ref(false)
 const stageAxisBiz = ref<any>(null)
+const stageBizInfo = ref<any>(null)
+const stageBizInfoLoading = ref(false)
 
 const pagedOrdered = computed(() => {
   const start = (orderedPage.value - 1) * orderedSize
@@ -745,6 +756,25 @@ function openStageView(b: any) {
   stageModalStage.value = null
   stageModalVisible.value = false
   stageAxisVisible.value = true
+  loadStageBizInfo(b)
+}
+
+/** 抽屉打开时拉「业务基础信息」（CRM stage=0 的 business 分组），直接显示在阶段轴上方 */
+async function loadStageBizInfo(b: any) {
+  stageBizInfo.value = null
+  const bizKey = b?.key
+  if (!bizKey) return
+  stageBizInfoLoading.value = true
+  try {
+    const res = await get<any>('/axis/stage-record', { bizKey, system: 'CRM', stage: '0' })
+    const groups = res?.record?.groups || []
+    const g = groups.find((x: any) => x?.key === 'business') || null
+    stageBizInfo.value = g && (g.fields || []).length ? g : null
+  } catch {
+    stageBizInfo.value = null
+  } finally {
+    stageBizInfoLoading.value = false
+  }
 }
 
 const stageModalTitle = computed(() => {
@@ -1346,6 +1376,29 @@ onMounted(async () => {
   font-weight: 700;
   color: #1d2939;
   margin-bottom: 4px;
+}
+
+.stage-biz-info__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 6px 24px;
+  padding-top: 4px;
+}
+.stage-biz-info__item {
+  display: flex;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 22px;
+  min-width: 0;
+}
+.stage-biz-info__label {
+  color: #667085;
+  flex: 0 0 auto;
+}
+.stage-biz-info__value {
+  color: #1d2939;
+  font-weight: 500;
+  overflow-wrap: anywhere;
 }
 
 .stage-chain .chain-node.selected .dot {

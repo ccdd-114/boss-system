@@ -592,8 +592,9 @@ public class AxisService {
             }
         }
         flushQuoteGroup(out, group);
-        // 顺序修正：先是销售发报价申请单（报价），报价员才给计算书/报价方案（方案报价）。
-        // CRM 适配器原把报价节点插在「方案报价(3)」之后，这里把它挪到「方案报价」之前。
+        // 顺序修正（2026-12-31 用户要求）：方案报价(3) → 报价(QUOTE) 交换位置。
+        // CRM 适配器原把报价节点插在「方案报价(3)」之后；旧逻辑曾把它挪到「方案报价」之前，
+        // 现在改回「方案报价(3) 在前、报价(QUOTE) 在后」：QUOTE 挪到「方案报价」之后。
         int quoteIdx = -1;
         int planIdx = -1;
         for (int i = 0; i < out.size(); i++) {
@@ -604,7 +605,7 @@ public class AxisService {
                 planIdx = i;
             }
         }
-        if (quoteIdx >= 0 && planIdx >= 0 && quoteIdx > planIdx) {
+        if (quoteIdx >= 0 && planIdx >= 0 && quoteIdx < planIdx) {
             Map<String, Object> quoteNode = out.remove(quoteIdx);
             out.add(planIdx, quoteNode);
         }
@@ -766,11 +767,18 @@ public class AxisService {
         }
         Map<String, Object> res = JsonUtil.toMap(signClient.get(sys, path, q));
         if (!"EPC".equals(sys)) {
-            fillQuoteMaterials(res, bizKey, stage);
-            fillGroupChat(res, bizKey, stage);
+            String st = stage == null ? "" : stage.trim();
+            if ("QUOTE".equalsIgnoreCase(st)) {
+                // 「报价」= EPC 系统的报价：EPC 报价员提供的全部资料 + 沟通记录
+                fillEpcQuoteNode(res, bizKey);
+                fillGroupChat(res, bizKey, stage);
+            } else if ("3".equals(st)) {
+                // 「方案报价」= 销售系统的方案报价：展示销售提交的报价申请单
+                fillQuoteApplicationIntoPlan(res, bizKey);
+            }
             localizeCrmEnumFields(res);
             localizeCrmTags(res);
-            if ("12".equals(String.valueOf(stage == null ? null : stage.trim()))) {
+            if ("12".equals(st)) {
                 fillBusinessStatusFromStage8(res, bizKey);
             }
             enrichContractEpcLink(res, stage, bizKey);
@@ -1174,7 +1182,14 @@ public class AxisService {
      * EPC 的 QUOTATION 事件 biz_key 是 MISC:EPC:<id>（未并入商机），按 refs_json.quoteNo
      * （与 CRM 报价申请 epc_quote_no 一致）或业务名 biz_name 关联。
      */
-    private void fillQuoteMaterials(Map<String, Object> res, String bizKey, String stage) {
+    /**
+     * 「方案报价」节点（CRM stage=3）→ 展示销售提交的报价申请单。
+     * CRM 适配器把报价申请单放在 QUOTE_APPLY 的 quote-N 分组（10 个字段：报价申请单号/EPC 报价单号/项目名称/
+     * 报价员/申请人/报价类型/交付物/EPC 报价状态/报价状态/申请时间）；把它插到 stage=3 的 groups 最前。
+     * 同时去掉 CRM 适配器在 stage=3 里那个「最新报价资料（EPC 报价员发送）」分组（EPC 报价员资料改在「报价」节点展示）。
+     */
+    @SuppressWarnings("unchecked")
+    private void fillQuoteApplicationIntoPlan(Map<String, Object> res, String bizKey) {
         if (bizKey == null || bizKey.isBlank()) {
             return;
         }
@@ -1183,76 +1198,275 @@ public class AxisService {
             return;
         }
         Object groupsObj = rm.get("groups");
-        if (!(groupsObj instanceof List<?> groups)) {
+        if (!(groupsObj instanceof List<?>)) {
             return;
         }
-        Map<String, Object> target = null;
-        for (Object go : groups) {
-            if (go instanceof Map<?, ?> gm && "quoteMaterials".equals(String.valueOf(gm.get("key")))) {
-                @SuppressWarnings("unchecked")
-                Map<String, Object> g = (Map<String, Object>) gm;
-                target = g;
-                break;
+        List<Map<String, Object>> groups = (List<Map<String, Object>>) groupsObj;
+        // 去掉「最新报价资料」（EPC 报价员资料不在方案报价节点展示）
+        groups.removeIf(g -> "quoteMaterials".equals(String.valueOf(g.get("key"))));
+        try {
+            Map<String, String> q = new LinkedHashMap<>();
+            q.put("opportunityNo", bizKey);
+            q.put("stage", "QUOTE_APPLY");
+            JsonNode r = signClient.get("CRM", "/boss/stage-record", q);
+            JsonNode qGroups = r == null ? null : r.path("record").path("groups");
+            if (qGroups == null || !qGroups.isArray()) {
+                return;
+            }
+            List<Map<String, Object>> add = new ArrayList<>();
+            for (JsonNode g : qGroups) {
+                String k = g.path("key").asText("");
+                if (k.startsWith("quote-") || "QUOTE_APPLY".equalsIgnoreCase(g.path("stage").asText(""))) {
+                    add.add(JsonUtil.toMap(g));
+                }
+            }
+            if (!add.isEmpty()) {
+                groups.addAll(0, add);
+            }
+        } catch (Exception e) {
+            log.warn("[boss-quote-app] 取报价申请单失败 bizKey={}: {}", bizKey, e.getMessage());
+        }
+    }
+
+    /**
+     * 「报价」节点（折叠后的 QUOTE）→ EPC 系统的报价：
+     *   1) EPC 报价员提供的全部资料（TECH_ARCHIVE：报价方案各版本、计算书…，按 leader 价员归档，带下载）；
+     *   2) EPC 报价的沟通记录（EPC /quotation/requests/{id}/comms）；
+     *   3) EPC 报价单的 files/calcFiles/initFiles/versions（有就展示，目前多为空）。
+     * 不再显示 CRM 的报价申请单（quote-N 已在「方案报价」节点展示）。
+     */
+    @SuppressWarnings("unchecked")
+    private void fillEpcQuoteNode(Map<String, Object> res, String bizKey) {
+        if (bizKey == null || bizKey.isBlank()) {
+            return;
+        }
+        Object record = res.get("record");
+        if (!(record instanceof Map<?, ?> rm)) {
+            return;
+        }
+        Object groupsObj = rm.get("groups");
+        if (!(groupsObj instanceof List<?>)) {
+            return;
+        }
+        List<Map<String, Object>> groups = (List<Map<String, Object>>) groupsObj;
+        // 去掉 CRM 的报价申请单 quote-N（已挪到「方案报价」节点）
+        groups.removeIf(g -> String.valueOf(g.get("key")).startsWith("quote-"));
+
+        // 报价员姓名（EPC 报价单上的 quoter_name）——用于筛「报价员资料」；取不到就展示全部 TECH_ARCHIVE
+        Long epcQuotationId = epcQuotationIdForBiz(bizKey);
+        String quoterName = null;
+        JsonNode detail = null;
+        if (epcQuotationId != null) {
+            try {
+                detail = epcBizClient.get("/quotation/requests/" + epcQuotationId, null);
+                if (detail != null) {
+                    quoterName = detail.path("quoterName").asText(null);
+                }
+            } catch (Exception e) {
+                log.warn("[boss-quote-node] 读取 EPC 报价详情失败 bizKey={}: {}", bizKey, e.getMessage());
             }
         }
-        if (target == null) {
-            return;
+        if (quoterName == null || quoterName.isBlank()) {
+            List<Map<String, Object>> qr = jdbc.queryForList(
+                    "SELECT quoter_name FROM m04_crm.m04_quote_application WHERE opportunity_no = ? AND deleted = b'0' LIMIT 1",
+                    bizKey);
+            if (!qr.isEmpty()) {
+                quoterName = str(qr.get(0).get("quoter_name"));
+            }
         }
-        // 1. 报价完成时间：EPC 报价状态「已发销售」的最新 occurred_at（按 quoteNo 或业务名关联）
-        LocalDateTime sentAt = quoteSentAt(bizKey);
-        if (sentAt == null) {
-            target.remove("entries");
-            target.put("emptyText", "报价尚未完成（未发销售），暂无最终报价资料");
-            return;
-        }
-        // 2. 已发销售之前最近的一条报价资料（TECH_ARCHIVE）
+
+        // 1) EPC 报价员的最终版资料（只留最终版，历史版本不要）：
+        //    「已发销售」时间点之前最后一条报价员归档资料 = 最终版。
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "SELECT entity_id, entity_name, occurred_at, owner_name FROM boss_axis_event "
                         + "WHERE source_system = 'CRM' AND entity_type = 'TECH_ARCHIVE' AND biz_key = ? "
-                        + "AND occurred_at <= ? ORDER BY occurred_at DESC, id DESC LIMIT 1", bizKey, sentAt);
-        if (rows.isEmpty()) {
-            return;
+                        + "ORDER BY occurred_at ASC, id ASC", bizKey);
+        List<Map<String, Object>> quoterRows = new ArrayList<>();
+        for (Map<String, Object> r : rows) {
+            String ownerName = str(r.get("owner_name"));
+            if (quoterName != null && !quoterName.isBlank() && ownerName != null
+                    && !ownerName.equals(quoterName)) {
+                continue; // 只取报价员的资料（水质资料/报价申请单等不是报价员发的）
+            }
+            quoterRows.add(r);
         }
-        Map<String, Object> r = rows.get(0);
-        String entityId = str(r.get("entity_id"));
-        String fileName = str(r.get("entity_name"));
-        String ownerName = str(r.get("owner_name"));
-        String occurredAt = fmt(r.get("occurred_at"));
-        if (fileName == null || fileName.isBlank()) {
-            return;
-        }
-        Map<String, Object> entry = new LinkedHashMap<>();
-        entry.put("key", "quoteMaterial-" + (entityId == null ? "0" : entityId));
-        entry.put("title", fileName);
-        entry.put("tag", "最终通过");
-        entry.put("tagType", "success");
-        entry.put("text", (ownerName == null ? "" : "报价员：" + ownerName + " · ")
-                + (occurredAt == null ? "" : "归档时间：" + occurredAt)
-                + " · 已发销售（报价完成）");
-        List<Map<String, Object>> fields = new ArrayList<>();
-        fields.add(field("文件名称", fileName));
-        if (ownerName != null && !ownerName.isBlank()) {
-            fields.add(field("报价员", ownerName));
-        }
-        if (occurredAt != null && !occurredAt.isBlank()) {
-            fields.add(field("归档时间", occurredAt));
-        }
-        fields.add(field("报价状态", "已发销售（报价完成）"));
-        entry.put("fields", fields);
-        if (entityId != null && !entityId.isBlank()) {
-            try {
-                long aid = Long.parseLong(entityId.trim());
-                if (aid > 0) {
-                    entry.put("download", downloadMeta("CRM", "crm-quote-material", "archiveId", aid, null, null));
+        Map<String, Object> finalRow = null;
+        if (!quoterRows.isEmpty()) {
+            LocalDateTime sentAt = quoteSentAt(bizKey);
+            if (sentAt != null) {
+                for (Map<String, Object> r : quoterRows) {
+                    Object oa = r.get("occurred_at");
+                    LocalDateTime t = oa instanceof LocalDateTime ldt ? ldt
+                            : (oa instanceof Timestamp ts ? ts.toLocalDateTime() : null);
+                    if (t != null && !t.isAfter(sentAt)) {
+                        finalRow = r; // 保留最后一条 <= 已发销售 的（最终版）
+                    }
                 }
-            } catch (NumberFormatException ignored) {
-                // entityId 非数字时不提供下载
+            }
+            if (finalRow == null) {
+                finalRow = quoterRows.get(quoterRows.size() - 1); // 没发销售时取最后一条
             }
         }
-        List<Map<String, Object>> entries = new ArrayList<>();
-        entries.add(entry);
-        target.put("entries", entries);
-        target.remove("emptyText");
+        List<Map<String, Object>> matEntries = new ArrayList<>();
+        if (finalRow != null) {
+            Map<String, Object> r = finalRow;
+            String fileName = str(r.get("entity_name"));
+            if (fileName != null && !fileName.isBlank()) {
+                String ownerName = str(r.get("owner_name"));
+                String entityId = str(r.get("entity_id"));
+                String occurredAt = fmt(r.get("occurred_at"));
+                Map<String, Object> entry = new LinkedHashMap<>();
+                entry.put("key", "epcQuoteMat-" + (entityId == null ? "0" : entityId));
+                entry.put("title", fileName);
+                entry.put("tag", "最终版");
+                entry.put("tagType", "success");
+                entry.put("text", (ownerName == null ? "" : "报价员：" + ownerName + " · ")
+                        + (occurredAt == null ? "" : "归档时间：" + occurredAt));
+                List<Map<String, Object>> fields = new ArrayList<>();
+                fields.add(field("文件名称", fileName));
+                if (ownerName != null && !ownerName.isBlank()) {
+                    fields.add(field("报价员", ownerName));
+                }
+                if (occurredAt != null && !occurredAt.isBlank()) {
+                    fields.add(field("归档时间", occurredAt));
+                }
+                entry.put("fields", fields);
+                if (entityId != null && !entityId.isBlank()) {
+                    try {
+                        long aid = Long.parseLong(entityId.trim());
+                        if (aid > 0) {
+                            entry.put("download", downloadMeta("CRM", "crm-quote-material", "archiveId", aid, null, null));
+                        }
+                    } catch (NumberFormatException ignored) {
+                        // entityId 非数字时不提供下载
+                    }
+                }
+                matEntries.add(entry);
+            }
+        }
+        if (!matEntries.isEmpty()) {
+            Map<String, Object> grp = new LinkedHashMap<>();
+            grp.put("key", "epcQuoteMaterials");
+            grp.put("title", "EPC 报价员资料（最终版）");
+            grp.put("entries", matEntries);
+            groups.add(0, grp);
+        }
+
+        // 2) EPC 报价的沟通记录 + 报价文件/版本（detail 里）
+        if (detail != null && !detail.isMissingNode() && !detail.isNull()) {
+            List<Map<String, Object>> commEntries = new ArrayList<>();
+            for (JsonNode c : detail.path("comms")) {
+                String contact = c.path("contactName").asText("");
+                String content = c.path("content").asText("");
+                String ctype = c.path("contactType").asText("");
+                String commTime = c.path("commTime").asText("");
+                String byName = c.path("createdByName").asText("");
+                Map<String, Object> e = new LinkedHashMap<>();
+                e.put("key", "epcComm-" + c.path("id").asLong());
+                e.put("title", (contact.isBlank() ? "沟通" : contact + "：" + content));
+                e.put("tag", epcContactTypeLabel(ctype));
+                e.put("tagType", "info");
+                if (!content.isBlank()) {
+                    e.put("text", content);
+                }
+                List<Map<String, Object>> fields = new ArrayList<>();
+                if (!contact.isBlank()) fields.add(field("联系人", contact));
+                if (!ctype.isBlank()) fields.add(field("联系对象", epcContactTypeLabel(ctype)));
+                if (!commTime.isBlank()) fields.add(field("沟通时间", commTime));
+                if (!byName.isBlank()) fields.add(field("记录人", byName));
+                e.put("fields", fields);
+                commEntries.add(e);
+            }
+            if (!commEntries.isEmpty()) {
+                Map<String, Object> grp = new LinkedHashMap<>();
+                grp.put("key", "epcQuoteComms");
+                grp.put("title", "EPC 报价沟通记录（" + commEntries.size() + "）");
+                grp.put("entries", commEntries);
+                groups.add(grp);
+            }
+            List<Map<String, Object>> fileEntries = new ArrayList<>();
+            collectEpcQuoteFiles(detail.path("files"), "报价文件", fileEntries);
+            collectEpcQuoteFiles(detail.path("calcFiles"), "计算书", fileEntries);
+            collectEpcQuoteFiles(detail.path("initFiles"), "立项附件", fileEntries);
+            for (JsonNode v : detail.path("versions")) {
+                String vn = v.path("versionNo").asText("");
+                String by = v.path("createdByName").asText("");
+                String at = v.path("createdAt").asText("");
+                Map<String, Object> e = new LinkedHashMap<>();
+                e.put("key", "epcQVer-" + v.path("id").asLong());
+                e.put("title", "报价版本 V" + vn + (v.has("quoteAmount") && !v.get("quoteAmount").isNull()
+                        ? "（¥" + v.get("quoteAmount").asText() + "）" : ""));
+                e.put("tag", "报价版本");
+                e.put("tagType", "info");
+                List<Map<String, Object>> fields = new ArrayList<>();
+                fields.add(field("版本号", "V" + vn));
+                if (!by.isBlank()) fields.add(field("报价员", by));
+                if (!at.isBlank()) fields.add(field("时间", at));
+                e.put("fields", fields);
+                fileEntries.add(e);
+            }
+            if (!fileEntries.isEmpty()) {
+                Map<String, Object> grp = new LinkedHashMap<>();
+                grp.put("key", "epcQuoteFiles");
+                grp.put("title", "EPC 报价文件（" + fileEntries.size() + "）");
+                grp.put("entries", fileEntries);
+                groups.add(grp);
+            }
+        }
+    }
+
+    private void collectEpcQuoteFiles(JsonNode arr, String tag, List<Map<String, Object>> out) {
+        if (arr == null || !arr.isArray()) {
+            return;
+        }
+        for (JsonNode f : arr) {
+            String name = f.path("name").asText("");
+            if (name.isBlank()) {
+                continue;
+            }
+            Map<String, Object> e = new LinkedHashMap<>();
+            e.put("key", "epcQFile-" + tag + "-" + name);
+            e.put("title", name);
+            e.put("tag", tag);
+            e.put("tagType", "info");
+            List<Map<String, Object>> fields = new ArrayList<>();
+            fields.add(field("文件名称", name));
+            String upBy = f.path("uploadedByName").asText("");
+            String upAt = f.path("uploadedAt").asText("");
+            if (!upBy.isBlank()) fields.add(field("上传人", upBy));
+            if (!upAt.isBlank()) fields.add(field("上传时间", upAt));
+            e.put("fields", fields);
+            out.add(e);
+        }
+    }
+
+    /** EPC 报价 id：从 boss_axis_event 的 QUOTATION 事件 entity_id（已按 bizKey 归并）取；无则 null。 */
+    private Long epcQuotationIdForBiz(String bizKey) {
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT entity_id FROM boss_axis_event WHERE biz_key = ? AND source_system = 'EPC' "
+                        + "AND entity_type = 'QUOTATION' AND entity_id IS NOT NULL "
+                        + "ORDER BY occurred_at DESC, id DESC LIMIT 1", bizKey);
+        if (rows.isEmpty()) {
+            return null;
+        }
+        try {
+            long v = Long.parseLong(str(rows.get(0).get("entity_id")));
+            return v > 0 ? v : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static String epcContactTypeLabel(String t) {
+        if (t == null || t.isBlank()) {
+            return "";
+        }
+        return switch (t.toUpperCase(java.util.Locale.ROOT)) {
+            case "CUSTOMER" -> "客户";
+            case "INTERNAL" -> "内部";
+            case "SUPPLIER" -> "供应商";
+            default -> t;
+        };
     }
 
     /**
@@ -1349,16 +1563,6 @@ public class AxisService {
             if (!list.isArray() || list.isEmpty()) {
                 return;
             }
-            // 3. 报价方案（已归档为 QUOTATION 的资料，含最终版与历史版）不在「报价」节点展示——
-            //    报价方案只在「方案报价」节点展示；「报价」节点只展示报价申请（quote-1）+ 协作群其他消息。
-            java.util.Set<String> quotePlanFiles = new java.util.HashSet<>();
-            for (Map<String, Object> a : jdbc.queryForList(
-                    "SELECT entity_name FROM boss_axis_event WHERE source_system = 'CRM' AND entity_type = 'TECH_ARCHIVE' AND biz_key = ?", bizKey)) {
-                String n = str(a.get("entity_name"));
-                if (n != null && !n.isBlank()) {
-                    quotePlanFiles.add(n.trim());
-                }
-            }
             List<Map<String, Object>> entries = new ArrayList<>();
             List<JsonNode> msgNodes = new ArrayList<>();
             list.forEach(msgNodes::add);
@@ -1367,9 +1571,6 @@ public class AxisService {
             for (JsonNode m : msgNodes) {
                 String content = m.path("content").asText("");
                 String messageType = m.path("messageType").asText("");
-                if ("FILE".equalsIgnoreCase(messageType) && quotePlanFiles.contains(content.trim())) {
-                    continue; // 报价方案只在「方案报价」节点展示，这里不重复
-                }
                 if (m.path("recalled").asBoolean(false)) {
                     continue;
                 }
